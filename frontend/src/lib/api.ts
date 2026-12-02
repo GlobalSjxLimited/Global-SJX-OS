@@ -1,14 +1,24 @@
 import axios from 'axios';
+import { beginBusy, endBusy, installBusyFeedback } from './busy';
+
+installBusyFeedback();
 
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5001/api',
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
 });
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('gsjx_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  (config as any).__busy = beginBusy(config.method, config.responseType as string | undefined);
   return config;
 });
+
+// Registered before the error handler below so the spinner always clears, success or failure.
+api.interceptors.response.use(
+  (res) => { endBusy((res.config as any).__busy); return res; },
+  (error) => { endBusy(error?.config?.__busy); return Promise.reject(error); }
+);
 
 api.interceptors.response.use(
   (res) => res,

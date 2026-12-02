@@ -361,3 +361,21 @@ table.data-table, table.table { width: 100%; border-collapse: separate; border-s
 .saved-views .sv-chip.active { border-color: var(--accent); color: var(--accent); }
 .saved-views .sv-x { opacity: .55; cursor: pointer; margin-left: 2px; }
 .saved-views .sv-x:hover { opacity: 1; }
+
+/* ---- Global busy feedback (see lib/busy.ts) ---- */
+.is-busy { pointer-events: none; cursor: progress; opacity: .85; }
+.is-busy > svg:first-child, .is-busy > .lucide:first-child { display: none; }
+.is-busy::before {
+  content: ''; flex: none; width: 1em; height: 1em; box-sizing: border-box; display: inline-block;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: spin .7s linear infinite; margin-right: 6px; vertical-align: -.15em;
+}
+.is-busy.btn-icon::before { margin-right: 0; }
+.busy-pill {
+  position: fixed; right: 20px; bottom: 20px; z-index: 100000; display: flex; align-items: center; gap: 10px; max-width: min(360px, calc(100vw - 40px));
+  padding: 10px 16px; border-radius: 999px; background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .35); font-size: 13px; font-weight: 600;
+  opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .2s, transform .2s;
+}
+.busy-pill.show { opacity: 1; transform: none; }
+.busy-pill-spin { flex: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
