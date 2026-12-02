@@ -29,13 +29,13 @@ export function Tasks() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') === 'mine' ? 'mine' : sp.get('tab') === 'approvals' ? 'approvals' : 'all';
   const view = sp.get('view') === 'board' ? 'board' : 'list';
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(sp.get('q') || '');
   const [quarter, setQuarter] = useState(sp.get('quarter') || '');
   const [status, setStatus] = useState('');
   const [severity, setSeverity] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projects, setProjects] = useState<any[]>([]);
-  const [debounced, setDebounced] = useState('');
+  const [debounced, setDebounced] = useState(sp.get('q') || '');
   const [change, setChange] = useState<{ task: any; to: string } | null>(null);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 250); return () => clearTimeout(t); }, [q]);
   useEffect(() => { api.get('/projects').then((r) => setProjects(r.data.data)).catch(() => undefined); }, []);
@@ -116,6 +116,7 @@ export function Tasks() {
                     <td style={{ maxWidth: 340 }}>
                       <Link to={`/tasks/${t._id}`} onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }}>{t.confidential && <Lock size={12} style={{ marginRight: 5 }} />}{t.title}</Link>
                       {t.parentTaskId && <div className="text-muted" style={{ fontSize: 11.5 }}>Subtask of {name(t.parentTaskId)}</div>}
+                      {(t.tags || []).length > 0 && <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>{(t.tags || []).slice(0, 4).map((g: string) => <span key={g} className="chip" style={{ fontSize: 10.5, padding: '1px 7px' }}>{g}</span>)}</div>}
                     </td>
                     <td>{name(t.projectId) || <span className="text-muted">—</span>}</td>
                     <td>{[name(t.ownerId), ...(t.coOwnerIds || []).map(name)].filter(Boolean).join(', ') || '—'}</td>

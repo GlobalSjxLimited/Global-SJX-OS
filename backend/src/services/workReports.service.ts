@@ -156,7 +156,7 @@ export async function myReport(orgId: string, userId: string, period: ReportPeri
     .select('title projectId milestoneId status severity priority percentComplete dueDate endDate startDate createdAt updatedAt completedAt closedAt statusHistory parentTaskId')
     .sort('-updatedAt').limit(3000).lean();
   const projectIds = Array.from(new Set(mine.map((t) => String(t.projectId || '')).filter(Boolean)));
-  const memberProjects: any[] = await Project.find(excludeDeleted({ organizationId: orgId, $or: [{ team: userId }, { projectManagerId: userId }, { _id: { $in: projectIds } }] })).select('name status health projectManagerId milestones').lean();
+  const memberProjects: any[] = await Project.find(excludeDeleted({ organizationId: orgId, $or: [{ team: userId }, { projectManagerId: userId }, { coManagerIds: userId }, { _id: { $in: projectIds } }] })).select('name status health projectManagerId coManagerIds milestones').lean();
   const pName = new Map(memberProjects.map((p) => [String(p._id), p.name]));
   const now = new Date();
   const open = mine.filter((t) => isOpenStatus(t.status));
@@ -173,9 +173,9 @@ export async function myReport(orgId: string, userId: string, period: ReportPeri
   const projects = memberProjects.map((p) => {
     const pt = mine.filter((t) => String(t.projectId) === String(p._id));
     const live = pt.filter((t) => isOpenStatus(t.status));
-    const ms = (p.milestones || []).filter((m: any) => String(m.ownerId) === userId);
+    const ms = (p.milestones || []).filter((m: any) => String(m.ownerId) === userId || (m.coOwnerIds || []).some((x: any) => String(x) === userId));
     return {
-      projectId: String(p._id), name: p.name, status: p.status, health: p.health, iManage: String(p.projectManagerId) === userId,
+      projectId: String(p._id), name: p.name, status: p.status, health: p.health, iManage: String(p.projectManagerId) === userId || (p.coManagerIds || []).some((x: any) => String(x) === userId),
       tasks: pt.length, done: pt.filter((t) => isFinished(t.status)).length, open: live.length, overdue: live.filter((t) => t.dueDate && new Date(t.dueDate) < now).length,
       avgProgress: live.length ? Math.round(live.reduce((n, t) => n + (t.percentComplete || 0), 0) / live.length) : (pt.length ? 100 : 0),
       myMilestones: ms.map((m: any) => ({ title: m.title, status: m.status, endDate: m.endDate || m.dueDate })),

@@ -1,9 +1,11 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 import { RichTextEditor } from '@/components/ui/RichText';
+import { TagInput } from '@/components/ui/TagInput';
 import { toInputDate } from '@/lib/format';
 import { PeoplePicker } from './PeoplePicker';
 import { SEVERITY_OPTIONS } from './SeverityBadge';
@@ -18,7 +20,7 @@ interface Props {
   /** Present when editing. */
   task?: any | null;
   /** Prefill for creating. */
-  defaults?: { projectId?: string; milestoneId?: string; parentTaskId?: string; parentTitle?: string; ownerId?: string };
+  defaults?: { projectId?: string; milestoneId?: string; parentTaskId?: string; parentTitle?: string; ownerId?: string; copyOf?: any };
   /** What a plain assignee may change when editing (everything else is hidden). */
   limited?: boolean;
 }
@@ -29,7 +31,7 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
   const { showError, showSuccess } = useToast();
   const editing = !!task;
   const [raw, setF] = useState<any>({});
-  const f = useMemo(() => ({ title: '', description: '', ownerIds: [] as string[], approverId: '', projectId: '', milestoneId: '', priority: 'medium', severity: 'minor', startDate: '', endDate: '', statusComment: '', notifyAudience: true, confidential: false, requireEvidence: false, requireEvidenceTouched: false, ...raw }), [raw]);
+  const f = useMemo(() => ({ title: '', description: '', tags: [] as string[], ownerIds: [] as string[], approverId: '', projectId: '', milestoneId: '', priority: 'medium', severity: 'minor', startDate: '', endDate: '', statusComment: '', notifyAudience: true, confidential: false, requireEvidence: false, requireEvidenceTouched: false, ...raw }), [raw]);
   const [criteria, setCriteria] = useState<string[]>([]);
   const [newCrit, setNewCrit] = useState('');
   const [projects, setProjects] = useState<any[]>([]);
@@ -41,7 +43,7 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
     api.get('/projects').then((r) => setProjects(r.data.data)).catch(() => setProjects([]));
     if (task) {
       setF({
-        title: task.title || '', description: task.description || '', ownerIds: [idOf(task.ownerId), ...(task.coOwnerIds || []).map(idOf)].filter(Boolean), approverId: idOf(task.approverId),
+        title: task.title || '', description: task.description || '', tags: task.tags || [], ownerIds: [idOf(task.ownerId), ...(task.coOwnerIds || []).map(idOf)].filter(Boolean), approverId: idOf(task.approverId),
         projectId: idOf(task.projectId), milestoneId: idOf(task.milestoneId), priority: task.priority || 'medium', severity: task.severity || 'minor',
         startDate: toInputDate(task.startDate), endDate: toInputDate(task.endDate || task.dueDate),
         confidential: !!task.confidential, requireEvidence: !!task.requireEvidence, requireEvidenceTouched: false,
@@ -49,10 +51,15 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
       setCriteria((task.acceptanceCriteria || []).map((c: any) => c.text));
     } else {
       setF({
-        title: '', description: '', ownerIds: defaults?.ownerId ? [defaults.ownerId] : [], approverId: '', statusComment: '', notifyAudience: true, projectId: defaults?.projectId || '', milestoneId: defaults?.milestoneId || '',
+        title: '', description: '', tags: [], ownerIds: defaults?.ownerId ? [defaults.ownerId] : [], approverId: '', statusComment: '', notifyAudience: true, projectId: defaults?.projectId || '', milestoneId: defaults?.milestoneId || '',
         priority: 'medium', severity: 'minor', startDate: toInputDate(new Date()), endDate: '', confidential: false, requireEvidence: false, requireEvidenceTouched: false,
+        ...(defaults?.copyOf ? (() => { const c = defaults.copyOf; return {
+          title: `Copy of ${c.title}`, description: c.description || '', tags: c.tags || [], ownerIds: [idOf(c.ownerId), ...(c.coOwnerIds || []).map(idOf)].filter(Boolean), approverId: idOf(c.approverId),
+          projectId: idOf(c.projectId), milestoneId: idOf(c.milestoneId), priority: c.priority || 'medium', severity: c.severity || 'minor', confidential: !!c.confidential, requireEvidence: !!c.requireEvidence,
+          statusComment: `Duplicated from “${c.title}”`,
+        }; })() : {}),
       });
-      setCriteria([]);
+      setCriteria(defaults?.copyOf ? (defaults.copyOf.acceptanceCriteria || []).map((x: any) => x.text) : []);
     }
     setNewCrit('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,7 +79,7 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
     setBusy(true);
     try {
       const body: any = {
-        title: f.title.trim(), description: f.description || undefined, ownerIds: f.ownerIds?.length ? f.ownerIds : undefined, approverId: f.approverId || undefined,
+        title: f.title.trim(), description: f.description || undefined, tags: f.tags || [], ownerIds: f.ownerIds?.length ? f.ownerIds : undefined, approverId: f.approverId || undefined,
         projectId: f.projectId || undefined, milestoneId: f.milestoneId || undefined, priority: f.priority, severity: f.severity,
         startDate: f.startDate || undefined, endDate: f.endDate || undefined, confidential: f.confidential, requireEvidence: evidenceOn,
         acceptanceCriteria: criteria.map((text) => ({ text })),
@@ -98,6 +105,7 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
       <div className="form-grid">
         {!limited && <div className="field full"><label>Task title *</label><input className="input" value={f.title || ''} onChange={(e) => set('title', e.target.value)} autoFocus /></div>}
         {!editing && <div className="field full"><label>Why is this task being opened? *</label><input className="input" value={f.statusComment || ''} onChange={(e) => set('statusComment', e.target.value)} placeholder="e.g. Client asked for this in this morning’s call" /><small className="text-muted">Every status starts with a comment, including “open”. It becomes the first message in the task conversation.</small></div>}
+        <div className="field full"><label>Labels <span className="text-muted" style={{ fontWeight: 400 }}>(optional — type and press Enter, e.g. ISO 27001, Audit, Client X)</span></label><TagInput value={f.tags || []} onChange={(v) => set('tags', v)} placeholder="Add a label…" /></div>
         <div className="field full"><label>Description</label><RichTextEditor value={f.description || ''} onChange={(h) => set('description', h)} minHeight={110} compact /></div>
         {!limited && (<>
           <div className="field"><label>Priority</label>
@@ -109,14 +117,10 @@ export function TaskModal({ open, onClose, onSaved, task, defaults, limited }: P
           <div className="field"><label>Start date</label><input className="input" type="date" value={f.startDate || ''} onChange={(e) => set('startDate', e.target.value)} /></div>
           <div className="field"><label>End date</label><input className="input" type="date" min={f.startDate || undefined} value={f.endDate || ''} onChange={(e) => set('endDate', e.target.value)} />{dateBad && <small style={{ color: '#e5484d' }}>End date is before the start date.</small>}</div>
           <div className="field"><label>Project</label>
-            <select className="input" value={f.projectId || ''} onChange={(e) => setF((x: any) => ({ ...x, projectId: e.target.value, milestoneId: '' }))} disabled={!!defaults?.parentTaskId}>
-              <option value="">No project</option>{projects.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-            </select>
+            <EntitySelect kind="project" value={f.projectId || ''} disabled={!!defaults?.parentTaskId} onChange={(id) => setF((x: any) => ({ ...x, projectId: id, milestoneId: '' }))} />
           </div>
           <div className="field"><label>Milestone</label>
-            <select className="input" value={f.milestoneId || ''} onChange={(e) => set('milestoneId', e.target.value)} disabled={!f.projectId}>
-              <option value="">{f.projectId ? 'None' : 'Pick a project first'}</option>{milestones.map((m: any) => <option key={m._id} value={m._id}>{m.title}</option>)}
-            </select>
+            <EntitySelect kind="milestone" projectId={f.projectId || ''} value={f.milestoneId || ''} emptyLabel={f.projectId ? 'None' : 'Pick a project first'} onChange={(id) => set('milestoneId', id)} />
           </div>
           <div className="field full"><label>Owners — one or more people doing the work (the first is the primary owner; defaults to you)</label><PeoplePicker value={f.ownerIds || []} onChange={(ids) => set('ownerIds', ids)} /></div>
           <div className="field full"><label>Approver (who signs this off — defaults to the project lead or whoever created it)</label><PeoplePicker single value={f.approverId ? [f.approverId] : []} onChange={(ids) => set('approverId', ids[0] || '')} /></div>

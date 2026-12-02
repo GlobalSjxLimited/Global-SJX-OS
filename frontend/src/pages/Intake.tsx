@@ -1,3 +1,4 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useState } from 'react';
 import { Copy, KeyRound, Mail, Plus, Send, Wand2 } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
@@ -54,7 +55,7 @@ function RuleModal({ open, rule, onClose, onSaved }: { open: boolean; rule: any 
         <div className="field"><label>Default severity</label><select className="input" value={f.defaultSeverity} onChange={(e) => set('defaultSeverity', e.target.value)}>{SEVERITY_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>
         <div className="field"><label>Default priority</label><select className="input" value={f.defaultPriority} onChange={(e) => set('defaultPriority', e.target.value)}>{['low', 'medium', 'high', 'urgent'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></div>
         <div className="field"><label>Due in (days)</label><input className="input" type="number" min={0} max={365} value={f.dueInDays} onChange={(e) => set('dueInDays', e.target.value)} /></div>
-        <div className="field"><label>Add to project</label><select className="input" value={f.defaultProjectId || ''} onChange={(e) => set('defaultProjectId', e.target.value)}><option value="">No project</option>{projects.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}</select></div>
+        <div className="field"><label>Add to project</label><EntitySelect kind="project" value={f.defaultProjectId || ''} onChange={(id) => set('defaultProjectId', id)} /></div>
         <div className="field full"><label>Assign to (otherwise the person who sent it, if they are staff)</label><PeoplePicker single value={f.defaultAssigneeId ? [f.defaultAssigneeId] : []} onChange={(ids) => set('defaultAssigneeId', ids[0] || '')} /></div>
         <div className="field full"><label>Also notify</label><PeoplePicker value={f.notifyUserIds} onChange={(ids) => set('notifyUserIds', ids)} /></div>
       </div>

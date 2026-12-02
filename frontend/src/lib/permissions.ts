@@ -69,7 +69,7 @@ export const NAV_MODULE: Record<string, string[]> = {
   '/employees': ['employees'], '/groups': ['groups'], '/training': ['training'], '/certifications': ['certifications'], '/skills': ['skills'], '/academy': ['academy'],
   '/documents': ['documents'], '/ideas': ['ideas'], '/knowledge': ['knowledge'], '/tickets': ['tickets'], '/security': ['security'],
   '/risks': ['risks'], '/compliance': ['compliance'],
-  '/expenses': ['expenses', 'expense_approvals'], '/invoices': ['invoices'], '/accounts': ['bank_accounts'], '/taxes': ['taxes'],
+  '/expenses': ['expenses', 'expense_approvals'], '/invoices': ['invoices'], '/accounts': ['bank_accounts'], '/taxes': ['taxes'], '/sales-documents': ['sales_documents'], '/purchases': ['purchases'], '/banking': ['banking'], '/ledger': ['ledger'], '/financial-reports': ['financial_reports'],
   '/assets': ['assets'], '/offboarding': ['offboarding'], '/threat-intel': ['threat_intel'], '/isms': ['isms'], '/incidents': ['incidents'], '/privacy': ['data_protection'], '/visitors': ['visitors', 'visitors_admin'], '/import': ['isms', 'assets', 'policies', 'vendors'], '/signatures': ['signatures'], '/supplier-assessments': ['supplier_assessments', 'isms', 'vendors'], '/my-visitors': ['my_visitors'], '/access': ['access_control'], '/audit': ['audit_log'],
 };
 

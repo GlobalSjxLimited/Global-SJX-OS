@@ -8,12 +8,28 @@ import { useConfirm } from '@/context/ConfirmContext';
 import { PageHead, Loading } from '@/components/ui/PageHead';
 import { FileAttach, Attachment } from '@/components/ui/FileAttach';
 import { money, toInputDate, SYMBOL } from '@/lib/format';
+import { EntitySelect } from '@/components/ui/EntitySelect';
+
+const oid = (v: any) => (v && typeof v === 'object' ? String(v._id) : v ? String(v) : '');
+interface VendorHistory { name: string; vendorId?: string; count: number; last: string }
+
+/** Vendor / shop: pick a registered vendor or one used on an earlier claim, add a new vendor, or type a one-off name. */
+function VendorPicker({ item, history, onPatch }: { item: { vendor: string; vendorId: string }; history: VendorHistory[]; onPatch: (p: { vendor: string; vendorId: string }) => void }) {
+  const unregistered = history.filter((h) => !h.vendorId);
+  const known = !item.vendor || !!item.vendorId || unregistered.some((h) => h.name === item.vendor);
+  const [typing, setTyping] = useState(!known);
+  if (typing) return (
+    <div className="row-gap"><input className="input" style={{ flex: 1 }} placeholder="Shop or supplier name" value={item.vendor} onChange={(e) => onPatch({ vendor: e.target.value, vendorId: '' })} />
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setTyping(false); onPatch({ vendor: '', vendorId: '' }); }}>Choose from list</button></div>);
+  return (<EntitySelect kind="vendor" value={item.vendorId || (item.vendor ? `name:${item.vendor}` : '')} emptyLabel="Select a vendor…" extraLabel="Used on earlier claims" extraOptions={unregistered.map((h) => ({ value: `name:${h.name}`, label: `${h.name} (${h.count}×)` }))} onTyped={() => setTyping(true)}
+    onChange={(id, ent) => (id.startsWith('name:') ? onPatch({ vendor: id.slice(5), vendorId: '' }) : onPatch({ vendor: ent?.name || '', vendorId: id }))} />);
+}
 
 type Mode = 'company_paid' | 'paid_personally' | 'awaiting_disbursement';
 interface Item {
   key: string;
   _id?: string;
-  description: string; vendor: string; date: string;
+  description: string; vendor: string; vendorId: string; projectId: string; clientId: string; date: string;
   quantity: string; unitAmount: string; amount: string;
   boughtBy: { kind: 'employee' | 'other'; employeeId: string; name: string; contact: string };
   paymentMode: Mode;
@@ -33,7 +49,7 @@ const MODES: Array<{ key: Mode; label: string; hint: string; icon: JSX.Element }
 
 function blankItem(meId: string, template?: Partial<Item>): Item {
   return {
-    key: uid(), description: '', vendor: '', date: toInputDate(new Date()), quantity: '1', unitAmount: '', amount: '',
+    key: uid(), description: '', vendor: '', vendorId: '', projectId: '', clientId: '', date: toInputDate(new Date()), quantity: '1', unitAmount: '', amount: '',
     boughtBy: template?.boughtBy ? { ...template.boughtBy } : { kind: 'employee', employeeId: meId, name: '', contact: '' },
     paymentMode: template?.paymentMode || 'paid_personally',
     payee: template?.payee ? { ...template.payee } : { bankName: '', accountName: '', accountNumber: '' },
@@ -68,6 +84,7 @@ export function ExpenseForm() {
   const [purpose, setPurpose] = useState('');
   const [currency, setCurrency] = useState('NGN');
   const [claimAttachments, setClaimAttachments] = useState<Attachment[]>([]);
+  const [vendorHistory, setVendorHistory] = useState<VendorHistory[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -78,6 +95,7 @@ export function ExpenseForm() {
     (async () => {
       try {
         const [m, p] = await Promise.all([api.get('/expenses/meta'), api.get('/employees/directory/list')]);
+        api.get('/expenses/vendor-history').then((r) => setVendorHistory(r.data.data)).catch(() => setVendorHistory([]));
         setMeta(m.data.data); setPeople(p.data.data);
         if (id) {
           const res = await api.get(`/expenses/${id}`);
@@ -87,7 +105,7 @@ export function ExpenseForm() {
           for (const it of c.items) {
             const sec: Section = map.get(it.category) || { key: uid(), category: it.category, items: [] as Section['items'] };
             sec.items.push({
-              key: uid(), _id: it._id, description: it.description, vendor: it.vendor || '', date: toInputDate(it.date), quantity: String(it.quantity ?? 1), unitAmount: it.unitAmount ? String(it.unitAmount) : '', amount: String(it.amount),
+              key: uid(), _id: it._id, description: it.description, vendor: it.vendor || '', vendorId: oid(it.vendorId), projectId: oid(it.projectId), clientId: oid(it.clientId), date: toInputDate(it.date), quantity: String(it.quantity ?? 1), unitAmount: it.unitAmount ? String(it.unitAmount) : '', amount: String(it.amount),
               boughtBy: { kind: it.boughtBy?.kind || 'employee', employeeId: it.boughtBy?.employeeId || me, name: it.boughtBy?.kind === 'other' ? it.boughtBy?.name || '' : '', contact: it.boughtBy?.contact || '' },
               paymentMode: it.paymentMode,
               payee: { bankName: it.payee?.bankName || '', accountName: it.payee?.accountName || '', accountNumber: '', existing: !!it.payee?.accountLast4 },
@@ -157,7 +175,7 @@ export function ExpenseForm() {
     return {
       title, purpose, currency, attachments: claimAttachments, submit, ...(invoice && !id ? { invoiceId: invoice._id } : {}),
       items: sections.flatMap((s) => s.items.map((it) => ({
-        _id: it._id, category: s.category, description: it.description, vendor: it.vendor, date: it.date,
+        _id: it._id, category: s.category, description: it.description, vendor: it.vendor, vendorId: it.vendorId || undefined, projectId: it.projectId || undefined, clientId: it.clientId || undefined, date: it.date,
         quantity: parseFloat(it.quantity) || 1, unitAmount: parseFloat(it.unitAmount) || 0, amount: lineNet(it),
         boughtBy: it.boughtBy.kind === 'employee' ? { kind: 'employee', employeeId: it.boughtBy.employeeId || me } : { kind: 'other', name: it.boughtBy.name, contact: it.boughtBy.contact },
         paymentMode: it.paymentMode,
@@ -243,7 +261,9 @@ export function ExpenseForm() {
 
                       <div className="form-grid">
                         <div className="field full"><label>What was bought / done? *</label><input className="input" value={it.description} onChange={(e) => patchItem(sec.key, it.key, (x) => ({ ...x, description: e.target.value }))} maxLength={300} /></div>
-                        <div className="field"><label>Vendor / shop</label><input className="input" value={it.vendor} onChange={(e) => patchItem(sec.key, it.key, (x) => ({ ...x, vendor: e.target.value }))} /></div>
+                        <div className="field"><label>Vendor / shop</label><VendorPicker item={it} history={vendorHistory} onPatch={(p) => patchItem(sec.key, it.key, (x) => ({ ...x, ...p }))} /></div>
+                        <div className="field"><label>Project (optional)</label><EntitySelect kind="project" value={it.projectId} clientId={it.clientId} onChange={(id, ent) => patchItem(sec.key, it.key, (x) => ({ ...x, projectId: id, clientId: x.clientId || (id && ent?.clientId ? oid(ent.clientId) : '') }))} /></div>
+                        <div className="field"><label>Client to bill (optional)</label><EntitySelect kind="client" value={it.clientId} emptyLabel="Not billed to a client" onChange={(id) => patchItem(sec.key, it.key, (x) => ({ ...x, clientId: id }))} /></div>
                         <div className="field"><label>Date *</label><input className="input" type="date" max={toInputDate(new Date())} value={it.date} onChange={(e) => patchItem(sec.key, it.key, (x) => ({ ...x, date: e.target.value }))} /></div>
                         <div className="field"><label>Quantity</label><input className="input" type="number" min="0" step="any" value={it.quantity} onChange={(e) => patchItem(sec.key, it.key, (x) => ({ ...x, quantity: e.target.value, amount: '' }))} /></div>
                         <div className="field"><label>Unit price</label><input className="input" type="number" min="0" step="any" value={it.unitAmount} onChange={(e) => patchItem(sec.key, it.key, (x) => ({ ...x, unitAmount: e.target.value, amount: '' }))} /></div>

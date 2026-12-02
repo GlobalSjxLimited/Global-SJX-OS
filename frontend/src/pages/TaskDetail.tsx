@@ -11,6 +11,7 @@ import { ErrorNote, Kv, Loading } from '@/components/ui/PageHead';
 import { RowActions } from '@/components/work/RowActions';
 import { SeverityBadge } from '@/components/work/SeverityBadge';
 import { EvidencePanel, DocumentsPanel } from '@/components/work/EvidencePanel';
+import { CopyLinkButton, LinksPanel } from '@/components/ui/SmartLink';
 import { ApprovalPanel } from '@/components/work/ApprovalPanel';
 import { UpdatesFeed } from '@/components/work/UpdatesFeed';
 import { RiskModal } from '@/components/work/RiskModal';
@@ -90,6 +91,7 @@ export function TaskDetail() {
           {p.close && t.status === 'complete' && <button className="btn btn-ghost btn-sm" onClick={() => setChange('closed')} title="Only the project owner can close a task">Close task</button>}
           {p.view && !['complete', 'closed', 'cancelled', 'abandoned'].includes(t.status) && <button className="btn btn-ghost btn-sm" onClick={() => actions.openAsk(t)}><MessageCircleQuestion size={14} /> Ask for update</button>}
           {p.share && !t.confidential && <button className="btn btn-ghost btn-sm" onClick={() => actions.openShare(t)}><Send size={14} /> Send</button>}
+          <CopyLinkButton />
           <button className="btn btn-ghost btn-sm" onClick={() => setMeet(true)}><CalendarPlus size={14} /> Meeting</button>
           <button className="btn btn-ghost btn-sm" onClick={() => setRisk(true)}><ShieldAlert size={14} /> Raise risk</button>
           <RowActions permissions={p} onEdit={() => actions.openEdit(t)} onDelete={async () => { if (await actions.remove(t)) nav('/tasks'); }} />
@@ -105,6 +107,7 @@ export function TaskDetail() {
           {t.source === 'email' && <Badge tone="neutral">From e-mail</Badge>}
         </div>
         <h1 style={{ fontSize: 24, marginBottom: 8 }}>{t.title}</h1>
+        {(t.tags || []).length > 0 && <div className="row-gap" style={{ marginBottom: 8, gap: 6 }}>{(t.tags || []).map((g: string) => <Link key={g} to={`/tasks?q=${encodeURIComponent(g)}`} className="chip" title={`Find tasks labelled ${g}`}>{g}</Link>)}</div>}
         <div className="text-muted" style={{ fontSize: 13 }}>
           {nm(t.projectId) && <>in <Link to={`/projects/${idOf(t.projectId)}`} style={{ textDecoration: 'underline' }}>{nm(t.projectId)}</Link></>}
           {t.milestone && <> · milestone <strong>{t.milestone.title}</strong></>}
@@ -221,8 +224,12 @@ export function TaskDetail() {
             )}
           </Section>
 
-          <Section title={`Documents (${(t.documents || []).length})`}>
-            <DocumentsPanel baseUrl={base} items={t.documents || []} canAdd={!!(p.edit || p.manage)} canRemove={!!(p.edit || p.manage)} onChanged={reload} />
+          <Section title={`Links (${(t.documents || []).filter((d: any) => d.kind === 'link').length})`}>
+            <LinksPanel items={(t.documents || []).filter((d: any) => d.kind === 'link')} canAdd={!!(p.edit || p.manage)} canRemove={!!(p.edit || p.manage)} addUrl={`${base}/documents`} removeUrl={(id) => `${base}/documents/${id}`} onChanged={reload} />
+          </Section>
+
+          <Section title={`Documents (${(t.documents || []).filter((d: any) => d.kind !== 'link').length})`}>
+            <DocumentsPanel baseUrl={base} items={(t.documents || []).filter((d: any) => d.kind !== 'link')} canAdd={!!(p.edit || p.manage)} canRemove={!!(p.edit || p.manage)} onChanged={reload} />
           </Section>
         </div>
       </div>

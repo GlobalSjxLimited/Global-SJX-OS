@@ -2,6 +2,10 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth';
 import { requireModule, hasModule } from '../middleware/modules';
 import { asyncHandler } from '../utils/asyncHandler';
+import { logger } from '../utils/logger';
+import { Vendor } from '../models/Vendor';
+import { Project } from '../models/Project';
+import { Client } from '../models/Client';
 import { ApiError } from '../utils/ApiError';
 import { ExpenseClaim, computeExpenseClaim, EXPENSE_CATEGORIES, PAYMENT_MODES } from '../models/Expense';
 import { ExchangeRate, Invoice } from '../models/Finance';
@@ -16,6 +20,7 @@ import { renderEmail, kvTable, dataTable, callout, esc, money, fmtDate } from '.
 import { env } from '../config/env';
 import { excludeDeleted } from '../utils/softDeletePlugin';
 import { recordTax } from './finance.routes';
+import { postExpenseClaim, safely } from '../services/ledger.service';
 
 const router = Router();
 router.use(requireAuth, requireModule('expenses', 'expense_approvals'));
@@ -84,11 +89,22 @@ async function buildItems(rawItems: any[], req: any, existing?: any[]) {
         payee.accountLast4 = prev.payee.accountLast4;
       }
     }
+    // Registered vendor / project / client links (all optional, all must belong to this organisation)
+    const vendorDoc: any = r.vendorId ? await Vendor.findOne(excludeDeleted({ _id: r.vendorId, organizationId: orgId })).select('name') : null;
+    if (r.vendorId && !vendorDoc) throw ApiError.badRequest(`Item ${n}: the selected vendor was not found.`);
+    const vendorName = vendorDoc ? String(vendorDoc.name).slice(0, 160) : undefined;
+    const projectDoc: any = r.projectId ? await Project.findOne(excludeDeleted({ _id: r.projectId, organizationId: orgId })).select('_id') : null;
+    if (r.projectId && !projectDoc) throw ApiError.badRequest(`Item ${n}: the selected project was not found.`);
+    const clientDoc: any = r.clientId ? await Client.findOne(excludeDeleted({ _id: r.clientId, organizationId: orgId })).select('_id') : null;
+    if (r.clientId && !clientDoc) throw ApiError.badRequest(`Item ${n}: the selected client was not found.`);
     const t = r.tax || {};
     items.push({
       category: r.category,
       description: String(r.description).trim().slice(0, 300),
-      vendor: r.vendor ? String(r.vendor).slice(0, 160) : undefined,
+      vendor: vendorName || (r.vendor ? String(r.vendor).slice(0, 160) : undefined),
+      vendorId: vendorDoc?._id,
+      projectId: projectDoc?._id,
+      clientId: clientDoc?._id,
       date: new Date(r.date),
       quantity, unitAmount, amount,
       boughtBy, paymentMode, payee,
@@ -97,8 +113,6 @@ async function buildItems(rawItems: any[], req: any, existing?: any[]) {
         vatEnabled: !!t.vatEnabled, vatRate: Math.min(Math.max(num(t.vatRate), 0), 100),
         payeeCompany: t.payeeCompany ? String(t.payeeCompany).slice(0, 160) : undefined,
       },
-      projectId: r.projectId || undefined,
-      clientId: r.clientId || undefined,
       notes: r.notes ? String(r.notes).slice(0, 1000) : undefined,
       attachments: cleanAttachments(r.attachments, orgId),
       decision: 'pending',
@@ -132,6 +146,10 @@ async function resolveRate(currency: string) {
 
 /* ------------------------------- Notification e-mail ----------------------- */
 async function notifyFinance(claim: any, submitter: any, req: any) {
+  try { await notifyFinanceUnsafe(claim, submitter, req); } catch (err) { logger.error({ err, claimId: String(claim._id) }, 'expense notification failed; the claim itself was saved'); }
+}
+
+async function notifyFinanceUnsafe(claim: any, submitter: any, req: any) {
   const approvers = await usersWithModule(String(claim.organizationId), 'expense_approvals');
   const to = approvers.filter((u) => String(u._id) !== String(claim.submittedById));
   if (!to.length) return;
@@ -140,7 +158,7 @@ async function notifyFinance(claim: any, submitter: any, req: any) {
   const personal = claim.items.filter((i: any) => i.paymentMode === 'paid_personally');
 
   // Account information — employees' details come from their profile (decrypted only here, for this e-mail).
-  const full = await User.findById(claim.submittedById).select('+bankAccount.accountNumberEnc name email phone jobTitle department employeeNo bankAccount').lean() as any;
+  const full = await User.findById(claim.submittedById).select('+bankAccount.accountNumberEnc').lean() as any;
   const acct = (bank: any) => {
     if (!bank?.accountLast4 && !bank?.accountNumberEnc) return 'No account on file';
     const number = env.expenseEmailFullAccount && bank.accountNumberEnc ? decryptField(bank.accountNumberEnc) : maskAccount(bank.accountLast4);
@@ -240,6 +258,18 @@ router.post('/', asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: claim });
 }));
 
+/** Vendors this organisation has bought from before: names typed on earlier claims (registered or not), most used first. Powers the vendor dropdown. */
+router.get('/vendor-history', asyncHandler(async (req, res) => {
+  const claims: any[] = await ExpenseClaim.find(excludeDeleted({ organizationId: req.user!.organizationId, status: { $ne: 'draft' } })).select('items.vendor items.vendorId items.date').sort('-createdAt').limit(600).lean();
+  const seen = new Map<string, { name: string; vendorId?: string; count: number; last: Date }>();
+  for (const c of claims) for (const it of c.items || []) {
+    const name = String(it.vendor || '').trim(); if (!name) continue; const k = name.toLowerCase(); const cur = seen.get(k);
+    if (cur) { cur.count++; if (new Date(it.date) > cur.last) cur.last = new Date(it.date); if (!cur.vendorId && it.vendorId) cur.vendorId = String(it.vendorId); }
+    else seen.set(k, { name, vendorId: it.vendorId ? String(it.vendorId) : undefined, count: 1, last: new Date(it.date) });
+  }
+  res.json({ success: true, data: Array.from(seen.values()).sort((a, b) => b.count - a.count || +b.last - +a.last).slice(0, 150) });
+}));
+
 router.get('/', asyncHandler(async (req, res) => {
   const { status, scope, q, page = '1', limit = '20' } = req.query as Record<string, string>;
   const filter: any = { organizationId: req.user!.organizationId };
@@ -276,7 +306,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 router.post('/:id/reveal-account', asyncHandler(async (req, res) => {
   const { claim, own } = await loadClaim(req, req.params.id);
   if (!own && !hasModule(req, 'expense_approvals', 'employee_sensitive')) throw ApiError.forbidden('Not allowed.');
-  const emp: any = await User.findById(claim.submittedById).select('+bankAccount.accountNumberEnc name bankAccount');
+  const emp: any = await User.findById(claim.submittedById).select('+bankAccount.accountNumberEnc');
   const withSecret: any = await ExpenseClaim.findById(claim._id).select('+items.payee.accountNumberEnc').lean();
   await audit(req, 'expense.account_revealed', 'ExpenseClaim', String(claim._id), { module: 'expenses', severity: 'high', summary: `Account details viewed on ${claim.claimNo}` });
   res.json({
@@ -393,6 +423,7 @@ router.post('/:id/pay', requireModule('expense_approvals'), asyncHandler(async (
     if (it.tax?.vatAmount > 0) await recordTax(String(claim.organizationId), { nature: 'input_vat', kind: 'VAT', sourceType: 'expense', sourceId: it._id, sourceRef: claim.claimNo, partyName: party, transDate: claim.settlement.paidAt, baseAmount: Math.round(it.amount * rate * 100) / 100, rate: it.tax.vatRate, amount: Math.round(it.tax.vatAmount * rate * 100) / 100 });
     if (it.tax?.whtAmount > 0) await recordTax(String(claim.organizationId), { nature: 'wht_withheld_by_us', kind: 'WHT', sourceType: 'expense', sourceId: it._id, sourceRef: claim.claimNo, partyName: party, transDate: claim.settlement.paidAt, baseAmount: Math.round(it.amount * rate * 100) / 100, rate: it.tax.whtRate, amount: Math.round(it.tax.whtAmount * rate * 100) / 100 });
   }
+  await safely('post expense', () => postExpenseClaim(claim, req.user!.id));
   await audit(req, 'expense.paid', 'ExpenseClaim', String(claim._id), { module: 'expense_approvals', severity: 'high', summary: `${claim.claimNo} settled (${claim.totals.payable} ${claim.currency})` });
   await notify({ organizationId: String(claim.organizationId), userIds: [String(claim.submittedById)], title: `Expense claim ${claim.claimNo} paid`, body: `${money(claim.totals.payable, claim.currency)} paid by ${method.replace('_', ' ')}.`, link: `/expenses?claim=${claim._id}`, type: 'expense', email: {} });
   res.json({ success: true, data: claim });

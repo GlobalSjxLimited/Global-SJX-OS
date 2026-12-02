@@ -138,7 +138,7 @@ export const getDashboard = asyncHandler(async (req: Request, res: Response) => 
     payload.sales = await buildSalesWidgets(orgId, userId, role);
   }
   if (role === 'project_manager' || role === 'super_admin') {
-    const myProjects = await Project.find({ organizationId: orgId, projectManagerId: userId });
+    const myProjects = await Project.find({ organizationId: orgId, $or: [{ projectManagerId: userId }, { coManagerIds: userId }] });
     payload.projectManager = { myProjects };
   }
 

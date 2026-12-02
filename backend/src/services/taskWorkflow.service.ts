@@ -21,11 +21,11 @@ export const ownersOf = (t: any): string[] => uniq([oid(t.ownerId), ...(t.coOwne
 export async function taskAudience(t: any): Promise<string[]> {
   let proj: string[] = [];
   if (t.projectId && !t.confidential) {
-    const p: any = await Project.findById(t.projectId).select('projectManagerId team milestones');
+    const p: any = await Project.findById(t.projectId).select('projectManagerId coManagerIds team milestones');
     if (p) {
-      proj = [oid(p.projectManagerId), ...(p.team || []).map(oid)];
+      proj = [oid(p.projectManagerId), ...(p.coManagerIds || []).map(oid), ...(p.team || []).map(oid)];
       const m = t.milestoneId ? p.milestones.id(t.milestoneId) : null;
-      if (m) proj.push(oid(m.ownerId), oid(m.approverId));
+      if (m) proj.push(oid(m.ownerId), ...(m.coOwnerIds || []).map(oid), oid(m.approverId));
     }
   }
   return uniq([...ownersOf(t), oid(t.creatorId), oid(t.approverId), oid(t.reviewerId), oid(t.testerId), ...(t.sharedWith || []).map(oid), ...proj]);
@@ -60,7 +60,7 @@ export async function escalationRecipients(orgId: string, t: any, level: number)
   const owner: any = await User.findById(t.ownerId).select('managerId');
   if (level >= 1) {
     out.push(oid(owner?.managerId));
-    if (t.projectId) { const p: any = await Project.findById(t.projectId).select('projectManagerId'); out.push(oid(p?.projectManagerId)); }
+    if (t.projectId) { const p: any = await Project.findById(t.projectId).select('projectManagerId coManagerIds'); out.push(oid(p?.projectManagerId), ...(p?.coManagerIds || []).map(oid)); }
     out.push(oid(t.creatorId));
   }
   if (level >= 2) {
@@ -91,7 +91,7 @@ export interface ChangeInput {
 /** Resolves who has the right to close this task. */
 export async function actorMayClose(t: any, actor: Actor): Promise<boolean> {
   let pm: string | undefined;
-  if (t.projectId) { const p: any = await Project.findById(t.projectId).select('projectManagerId'); pm = oid(p?.projectManagerId); }
+  if (t.projectId) { const p: any = await Project.findById(t.projectId).select('projectManagerId coManagerIds'); pm = oid(p?.projectManagerId); if ((p?.coManagerIds || []).some((x: any) => oid(x) === actor.id)) pm = actor.id; }
   return canClose({ userId: actor.id, projectManagerId: pm, creatorId: oid(t.creatorId), hasProject: !!t.projectId, role: actor.role });
 }
 

@@ -57,11 +57,11 @@ function applyBank(user: any, bank: any) {
 
 async function sendCredentialsEmail(user: any, password: string, createdBy: string, reason: 'new' | 'reset') {
   const body =
-    kvTable([
-      ['Sign-in address', `${env.appUrl}/login`],
-      ['Email', user.email],
-      ['Temporary password', password],
-    ]) + callout('You will be asked to choose a new password the first time you sign in. Never share this password — Global SJX staff will never ask for it.', 'warn');
+      kvTable([
+        ['Sign-in address', `${env.appUrl}/login`],
+        ['Email', user.email],
+        ['Temporary password', password],
+      ]) + callout('You will be asked to choose a new password the first time you sign in. Never share this password — Global SJX staff will never ask for it.', 'warn');
   const { html, attachments } = renderEmail({
     title: reason === 'new' ? 'Your Global SJX OS account' : 'Your password was reset',
     intro: `Hello ${esc(user.name)}, ${reason === 'new' ? `${esc(createdBy)} created your sign-in for Global SJX OS.` : `${esc(createdBy)} reset your password.`}`,
@@ -71,11 +71,13 @@ async function sendCredentialsEmail(user: any, password: string, createdBy: stri
   // A mail failure must never lose the temporary password or turn a saved account into a 500: report "not delivered" so the caller shows the password once.
   try {
     const r = await sendMail({ to: user.email, subject: reason === 'new' ? 'Your Global SJX OS account' : 'Your Global SJX OS password was reset', html, attachments });
-    logger.info({ to: user.email, delivered: r.delivered, reason }, 'credentials e-mail handed to the mail server (this is not proof of inbox delivery)');
-    return r;
-  } catch (err) {
-    logger.error({ err, to: user.email, reason }, 'credentials e-mail FAILED to send');
-    return { delivered: false };
+    if (r.delivered) logger.info({ to: user.email, reason }, 'credentials e-mail handed to the mail server (this is not proof of inbox delivery)');
+    else logger.warn({ to: user.email, reason, smtpHost: env.smtp.host || '(SMTP_HOST is not set)' }, 'credentials e-mail NOT sent: SMTP is not configured on this server');
+    return { delivered: r.delivered, error: r.delivered ? undefined : 'SMTP is not configured on this server (SMTP_HOST is empty).' } as { delivered: boolean; error?: string };
+  } catch (err: any) {
+    const why = `${err?.code || 'ERROR'}: ${String(err?.message || err).slice(0, 200)}`;
+    logger.error({ code: err?.code, command: err?.command, responseCode: err?.responseCode, message: String(err?.message || err), to: user.email, reason, smtpHost: env.smtp.host, smtpPort: env.smtp.port }, `credentials e-mail FAILED to send: ${why}`);
+    return { delivered: false, error: why } as { delivered: boolean; error?: string };
   }
 }
 
@@ -150,10 +152,10 @@ router.post('/', requireRole('hr', 'coo', 'ceo', 'super_admin'), asyncHandler(as
     await Certification.create({ organizationId: req.user!.organizationId, employeeId: user._id, name: c.name, provider: c.provider, dateObtained: new Date(c.dateObtained), expiryDate: c.expiryDate ? new Date(c.expiryDate) : undefined, renewalRequired: c.renewalRequired !== false });
   }
 
-  let emailed = false;
+  let emailed = false; let emailError: string | undefined;
   if (createLogin) {
     if (b.delivery === 'show') showOnce = plain;
-    else emailed = (await sendCredentialsEmail(user, plain, req.user!.name, 'new')).delivered;
+    else { const m = await sendCredentialsEmail(user, plain, req.user!.name, 'new'); emailed = m.delivered; emailError = m.error; }
     // If email isn't configured, show the password once so the account is never stranded.
     if (!emailed && !showOnce) showOnce = plain;
   }
@@ -162,7 +164,7 @@ router.post('/', requireRole('hr', 'coo', 'ceo', 'super_admin'), asyncHandler(as
   const safe = user.toObject();
   delete safe.passwordHash; delete safe.passwordHistory;
   if (safe.bankAccount) delete safe.bankAccount.accountNumberEnc;
-  res.status(201).json({ success: true, data: safe, credentials: createLogin ? { emailed, temporaryPassword: showOnce, mustChangePassword: true, note: showOnce ? 'Shown once only — copy it now and share it securely.' : undefined } : undefined });
+  res.status(201).json({ success: true, data: safe, credentials: createLogin ? { emailed, emailError, temporaryPassword: showOnce, mustChangePassword: true, note: showOnce ? 'Shown once only — copy it now and share it securely.' : undefined } : undefined });
 }));
 
 /* ------------------------------- Profile (aggregate) ------------------------ */
@@ -241,9 +243,10 @@ router.post('/:id/credentials', requireRole(...HR_ROLES), asyncHandler(async (re
   target.credentialsIssuedById = req.user!.id;
   target.tokenVersion = (target.tokenVersion || 0) + 1;
   await target.save();
-  const emailed = req.body.delivery === 'show' ? false : (await sendCredentialsEmail(target, plain, req.user!.name, 'new')).delivered;
+  const mailed = req.body.delivery === 'show' ? { delivered: false, error: undefined as string | undefined } : await sendCredentialsEmail(target, plain, req.user!.name, 'new');
+  const emailed = mailed.delivered;
   await audit(req, 'employee.credentials_created', 'User', String(target._id), { module: 'employees', severity: 'high', summary: `Login created for ${target.name}` });
-  res.json({ success: true, data: { emailed, temporaryPassword: emailed ? undefined : plain, mustChangePassword: true } });
+  res.json({ success: true, data: { emailed, emailError: mailed.error, temporaryPassword: emailed ? undefined : plain, mustChangePassword: true } });
 }));
 
 router.post('/:id/reset-password', requireRole(...HR_ROLES), asyncHandler(async (req, res) => {
@@ -257,9 +260,10 @@ router.post('/:id/reset-password', requireRole(...HR_ROLES), asyncHandler(async 
   target.tokenVersion = (target.tokenVersion || 0) + 1;
   await target.save();
   await UserSession.updateMany({ userId: target._id, isActive: true }, { isActive: false, terminatedAt: new Date(), terminationReason: 'Password reset by administrator' });
-  const emailed = req.body.delivery === 'show' ? false : (await sendCredentialsEmail(target, plain, req.user!.name, 'reset')).delivered;
+  const mailed = req.body.delivery === 'show' ? { delivered: false, error: undefined as string | undefined } : await sendCredentialsEmail(target, plain, req.user!.name, 'reset');
+  const emailed = mailed.delivered;
   await audit(req, 'employee.password_reset', 'User', String(target._id), { module: 'employees', severity: 'high', summary: `Password reset for ${target.name}` });
-  res.json({ success: true, data: { emailed, temporaryPassword: emailed ? undefined : plain, mustChangePassword: true } });
+  res.json({ success: true, data: { emailed, emailError: mailed.error, temporaryPassword: emailed ? undefined : plain, mustChangePassword: true } });
 }));
 
 router.post('/:id/revoke-access', requireRole(...HR_ROLES), asyncHandler(async (req, res) => {

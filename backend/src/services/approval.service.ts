@@ -14,8 +14,8 @@ export async function resolveApprover(opts: { organizationId: string; ownerId: s
   const owner = oid(opts.ownerId);
   const candidates: string[] = [oid(opts.approverId), oid(opts.creatorId)];
   if (opts.projectId) {
-    const p = await Project.findOne(excludeDeleted({ _id: opts.projectId, organizationId: opts.organizationId })).select('projectManagerId').lean();
-    if (p) candidates.push(oid((p as any).projectManagerId));
+    const p = await Project.findOne(excludeDeleted({ _id: opts.projectId, organizationId: opts.organizationId })).select('projectManagerId coManagerIds').lean();
+    if (p) candidates.push(oid((p as any).projectManagerId), ...((p as any).coManagerIds || []).map(oid));
   }
   for (const c of candidates) if (c && c !== owner) {
     const u = await User.findOne({ _id: c, organizationId: opts.organizationId, isActive: true }).select('_id');

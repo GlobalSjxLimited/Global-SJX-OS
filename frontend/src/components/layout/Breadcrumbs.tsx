@@ -4,7 +4,7 @@ import { ChevronRight, Home } from 'lucide-react';
 const LABELS: Record<string, string> = {
   import: 'Import data', signatures: 'E-signatures', 'supplier-assessments': 'Supplier assessments', visitors: 'Visitors', 'my-visitors': 'My visitors',
   offboarding: 'Offboarding', 'my-report': 'My report', 'my-offboarding': 'My offboarding', 'threat-intel': 'Threat intelligence', isms: 'ISMS Automation Hub', awareness: 'Security Awareness',
-  'my-work': 'My Work',
+  'my-work': 'My Work', ledger: 'Accounting', 'sales-documents': 'Sales documents', purchases: 'Purchases', banking: 'Banking', 'financial-reports': 'Financial reports',
   tasks: 'Tasks',
   projects: 'Projects',
   meetings: 'Meetings',

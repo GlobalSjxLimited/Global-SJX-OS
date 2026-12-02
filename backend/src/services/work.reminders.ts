@@ -43,11 +43,11 @@ export async function workRemindersRun(orgId: string): Promise<number> {
   }
 
   // Milestones: due in 3 days or less, and milestones waiting for approval.
-  const projects: any[] = await Project.find(excludeDeleted({ organizationId: orgId, status: { $in: ['active', 'planning'] } })).select('name projectManagerId milestones').lean();
+  const projects: any[] = await Project.find(excludeDeleted({ organizationId: orgId, status: { $in: ['active', 'planning'] } })).select('name projectManagerId coManagerIds milestones').lean();
   for (const p of projects) for (const m of p.milestones || []) {
     const end = m.endDate || m.dueDate;
     if (end && !['completed'].includes(m.status) && new Date(end).getTime() - now.getTime() < 3 * DAY && new Date(end) > new Date(now.getTime() - 14 * DAY)) {
-      const to = Array.from(new Set([oid(m.ownerId), oid(p.projectManagerId)].filter(Boolean)));
+      const to = Array.from(new Set([oid(m.ownerId), ...(m.coOwnerIds || []).map(oid), oid(p.projectManagerId), ...(p.coManagerIds || []).map(oid)].filter(Boolean)));
       sent += await notifyWork({ organizationId: orgId, userIds: to, title: `Milestone ${new Date(end) < now ? 'overdue' : 'due soon'}: ${m.title}`, summary: `The milestone "${m.title}" on ${p.name} ${new Date(end) < now ? 'is overdue' : 'is due within 3 days'}.`, rows: [['Milestone title', m.title], ['Project title', p.name], ['Severity', m.severity]], link: `/projects/${p._id}`, type: 'project', severity: new Date(end) < now ? 'high' : 'warning', dedupeKey: `msdue:${m._id}:${new Date(end) < now ? week() : 'soon'}` });
     }
     if (m.status === 'awaiting_approval' && m.approverId) {

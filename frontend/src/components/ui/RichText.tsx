@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { Bold, Italic, Underline, List, ListOrdered, Link2, Image as ImageIcon, Heading2, Quote, Eraser, Code } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { defaultLinkName, linkKind, looksLikeImage, normaliseUrl } from '@/lib/links';
 
 const API_BASE: string = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
@@ -16,8 +17,14 @@ function ensureHooks() {
   hooked = true;
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.tagName === 'A') {
-      node.setAttribute('target', '_blank');
-      node.setAttribute('rel', 'noopener noreferrer nofollow');
+      const href = node.getAttribute('href') || '';
+      if (!/^(https?:\/\/|mailto:|tel:)/i.test(href)) node.removeAttribute('href'); // javascript:, data: and relative links never become clickable
+      else {
+        const k = linkKind(href);
+        if (k.label) node.setAttribute('data-kind', k.label);
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer nofollow');
+      }
     }
     if (node.tagName === 'IMG') {
       const src = node.getAttribute('src') || '';
@@ -26,6 +33,58 @@ function ensureHooks() {
       node.setAttribute('loading', 'lazy');
     }
   });
+}
+
+const URL_RE = /(https?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+\.[^\s<>"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/gi;
+
+/**
+ * Makes saved content friendlier before it is sanitised:
+ *  - an "image" whose address is really a web page (a Google Doc, a Drive file...) becomes a link, so it no longer shows as a broken picture;
+ *  - an image with no usable address is replaced by its description;
+ *  - plain web addresses and e-mail addresses in the text become clickable.
+ */
+export function enhanceHtml(html: string): string {
+  if (typeof DOMParser === 'undefined' || !html) return html;
+  const doc = new DOMParser().parseFromString(`<div id="r">${html}</div>`, 'text/html');
+  const root = doc.getElementById('r');
+  if (!root) return html;
+  root.querySelectorAll('img').forEach((img) => {
+    const src = img.getAttribute('src') || '';
+    const alt = (img.getAttribute('alt') || img.getAttribute('title') || '').trim();
+    const insideLink = !!img.closest('a');
+    if (/^https:\/\//i.test(src) && !looksLikeImage(src)) {
+      if (insideLink) img.replaceWith(doc.createTextNode(alt || defaultLinkName(src)));
+      else { const a = doc.createElement('a'); a.setAttribute('href', src); a.textContent = alt || defaultLinkName(src); img.replaceWith(a); a.after(doc.createTextNode(' ')); }
+    } else if (!/^https:\/\//i.test(src) && !src.startsWith('/api/uploads/media/')) {
+      img.replaceWith(doc.createTextNode(alt));
+    }
+  });
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const parent = (n as Text).parentElement;
+    if (parent && !parent.closest('a, code, pre')) texts.push(n as Text);
+  }
+  for (const t of texts) {
+    const value = t.nodeValue || '';
+    URL_RE.lastIndex = 0;
+    if (!URL_RE.test(value)) continue;
+    URL_RE.lastIndex = 0;
+    const frag = doc.createDocumentFragment();
+    let last = 0; let m: RegExpExecArray | null;
+    while ((m = URL_RE.exec(value))) {
+      let raw = m[0]; const start = m.index;
+      const trimmed = raw.replace(/[.,;:!?)\]}'"]+$/, '');
+      raw = trimmed;
+      const href = raw.includes('@') && !/^https?:/i.test(raw) ? `mailto:${raw}` : /^www\./i.test(raw) ? `https://${raw}` : raw;
+      if (start > last) frag.appendChild(doc.createTextNode(value.slice(last, start)));
+      const a = doc.createElement('a'); a.setAttribute('href', href); a.textContent = raw; frag.appendChild(a);
+      last = start + raw.length; URL_RE.lastIndex = last;
+    }
+    if (last < value.length) frag.appendChild(doc.createTextNode(value.slice(last)));
+    t.replaceWith(frag);
+  }
+  return root.innerHTML;
 }
 
 /** Sanitises HTML for display. Legacy plain-text values (no tags) keep their line breaks. */
@@ -41,7 +100,7 @@ export function toSafeHtml(content: string | undefined | null): string {
         .replace(/>/g, '&gt;')
         .replace(/@\[([^\]]+)\]\([a-f0-9]{24}\)/g, '<strong>@$1</strong>')
         .replace(/\n/g, '<br/>');
-  return DOMPurify.sanitize(html, { ALLOWED_TAGS, ALLOWED_ATTR, ALLOW_DATA_ATTR: false });
+  return DOMPurify.sanitize(enhanceHtml(html), { ALLOWED_TAGS, ALLOWED_ATTR, ALLOW_DATA_ATTR: false });
 }
 
 export function RichTextRenderer({ content, className = '' }: { content?: string | null; className?: string }) {
@@ -68,6 +127,7 @@ export function RichTextEditor({ value, onChange, placeholder = 'Write here…',
   const { showError } = useToast();
   const [uploading, setUploading] = useState(false);
   const lastEmitted = useRef<string>('');
+  const [dlg, setDlg] = useState<null | { text: string; url: string; range: Range | null; note?: string }>(null);
 
   // Only push external changes into the DOM (avoids caret jumps while typing).
   useEffect(() => {
@@ -90,23 +150,41 @@ export function RichTextEditor({ value, onChange, placeholder = 'Write here…',
     emit();
   }
 
-  function addLink() {
-    const url = window.prompt('Link address (https://…)');
-    if (!url) return;
-    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
-      showError('Links must start with https://, http:// or mailto:');
-      return;
+  function savedRange(): Range | null {
+    const sel = window.getSelection();
+    return sel && sel.rangeCount && ref.current?.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+  }
+
+  function addLink(prefillUrl = '', note?: string) {
+    const sel = window.getSelection();
+    const picked = sel && ref.current?.contains(sel.anchorNode) ? sel.toString() : '';
+    setDlg({ text: picked, url: prefillUrl, range: savedRange(), note });
+  }
+
+  function applyLink() {
+    if (!dlg) return;
+    const url = normaliseUrl(dlg.url);
+    if (!url) { showError('Type a web address such as https://docs.google.com/… (no spaces).'); return; }
+    ref.current?.focus();
+    const sel = window.getSelection();
+    if (dlg.range && sel) { sel.removeAllRanges(); sel.addRange(dlg.range); }
+    const label = dlg.text.trim();
+    if (label && sel && sel.toString() === label) exec('createLink', url);
+    else {
+      const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      exec('insertHTML', `<a href="${esc(url)}">${esc(label || defaultLinkName(url))}</a>&nbsp;`);
     }
-    exec('createLink', url);
+    setDlg(null);
   }
 
   function addImageByUrl() {
-    const url = window.prompt('Image address (https://…) — or cancel and use the upload button');
+    const url = window.prompt('Picture address (https://…) — to add a Google Doc, Drive file or web page use the Link button instead');
     if (!url) return;
     if (!/^https:\/\//i.test(url)) {
-      showError('Image links must start with https://');
+      showError('Picture addresses must start with https://');
       return;
     }
+    if (!looksLikeImage(url)) { addLink(url, 'That address is a web page, not a picture, so it is added as a link instead.'); return; }
     exec('insertImage', url);
   }
 
@@ -135,7 +213,7 @@ export function RichTextEditor({ value, onChange, placeholder = 'Write here…',
     { icon: <ListOrdered size={14} />, title: 'Numbered list', run: () => exec('insertOrderedList') },
     { icon: <Quote size={14} />, title: 'Quote', run: () => exec('formatBlock', 'blockquote') },
     { icon: <Code size={14} />, title: 'Code', run: () => exec('formatBlock', 'pre') },
-    { icon: <Link2 size={14} />, title: 'Link', run: addLink },
+    { icon: <Link2 size={14} />, title: 'Add a link (Google Docs, Drive, any web address)', run: () => addLink() },
     { icon: <ImageIcon size={14} />, title: 'Image (upload)', run: () => fileRef.current?.click() },
     { icon: <Eraser size={14} />, title: 'Clear formatting', run: () => { exec('removeFormat'); exec('formatBlock', 'p'); } },
   ];
@@ -148,12 +226,21 @@ export function RichTextEditor({ value, onChange, placeholder = 'Write here…',
             {t.icon}
           </button>
         ))}
-        <button type="button" className="rte-btn rte-text" onMouseDown={(e) => e.preventDefault()} onClick={addImageByUrl} title="Image from web address">
-          URL
+        <button type="button" className="rte-btn rte-text" onMouseDown={(e) => e.preventDefault()} onClick={addImageByUrl} title="Picture from a web address">
+          Img URL
         </button>
         {uploading && <span style={{ fontSize: 11.5, color: 'var(--muted)', marginLeft: 6 }}>Uploading…</span>}
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadImage(f); e.target.value = ''; }} />
       </div>
+      {dlg && (
+        <div className="rte-linkbox" role="dialog" aria-label="Add a link">
+          {dlg.note && <div className="text-muted" style={{ fontSize: 12, flexBasis: '100%' }}>{dlg.note}</div>}
+          <input className="input" autoFocus placeholder="Web address, e.g. https://docs.google.com/…" value={dlg.url} onChange={(e) => setDlg({ ...dlg, url: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } if (e.key === 'Escape') setDlg(null); }} />
+          <input className="input" placeholder="Text to show (optional)" value={dlg.text} onChange={(e) => setDlg({ ...dlg, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } if (e.key === 'Escape') setDlg(null); }} />
+          <button type="button" className="btn btn-primary btn-sm" onClick={applyLink}>Add link</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDlg(null)}>Cancel</button>
+        </div>
+      )}
       <div
         ref={ref}
         className="rte-area rich-content"

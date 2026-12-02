@@ -24,6 +24,7 @@ async function main() {
 
   app.listen(env.port, () => {
     logger.info({ port: env.port, env: env.nodeEnv }, 'GLOBAL SJX OS API listening');
+    logger.info(env.smtp.host ? { host: env.smtp.host, port: env.smtp.port, user: env.smtp.user || '(none)', from: env.smtp.from } : {}, env.smtp.host ? 'E-mail: SMTP configured' : 'E-mail: SMTP_HOST is NOT set, so no e-mail will be sent (passwords are shown on screen instead)');
   });
 }
 

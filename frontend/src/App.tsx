@@ -36,8 +36,13 @@ import { Goals } from '@/pages/Goals';
 import { Expenses } from '@/pages/Expenses';
 import { ExpenseForm } from '@/pages/ExpenseForm';
 import { Invoices } from '@/pages/Invoices';
+import { SalesDocuments } from '@/pages/SalesDocuments';
+import { Purchases } from '@/pages/Purchases';
+import { Banking } from '@/pages/Banking';
 import { BankAccounts } from '@/pages/BankAccounts';
 import { Taxes } from '@/pages/Taxes';
+import { Ledger } from '@/pages/Ledger';
+import { FinancialReports } from '@/pages/FinancialReports';
 import { Assets } from '@/pages/Assets';
 import { Offboarding } from '@/pages/Offboarding';
 import { MyReport } from '@/pages/MyReport';
@@ -148,6 +153,11 @@ export function App() {
               <Route path="invoices" element={<Invoices />} />
               <Route path="accounts" element={<BankAccounts />} />
               <Route path="taxes" element={<Taxes />} />
+              <Route path="sales-documents" element={<SalesDocuments />} />
+              <Route path="purchases" element={<Purchases />} />
+              <Route path="banking" element={<Banking />} />
+              <Route path="ledger" element={<Ledger />} />
+              <Route path="financial-reports" element={<FinancialReports />} />
               <Route path="assets" element={<Assets />} />
               <Route path="offboarding" element={<Offboarding />} />
               <Route path="my-report" element={<MyReport />} />

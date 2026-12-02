@@ -1,3 +1,4 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Plus, Calendar, Eye, ArrowLeft, Save, Loader2 } from 'lucide-react';
@@ -107,7 +108,7 @@ export function InvoiceEditor({ invoice, onClose, onSaved }: Props) {
     <Shell onClose={onClose} title={invoice ? `Edit ${invoice.invoiceNo}` : 'Create Invoice'} sub="Fill in the details, preview the invoice exactly as the client will see it, then save it as a draft for approval."
       foot={<><button className="im-btn ghost" onClick={onClose}>Cancel</button><button className="im-btn primary" disabled={busy} onClick={() => doPreview()}>{busy ? <Loader2 size={15} className="spin" /> : <Eye size={15} />} Preview Invoice</button></>}>
       <div className="im-card"><h4>Client & type</h4><div className="im-grid">
-        <div className="im-field"><label>Client *</label><select className="input" value={f.clientId} onChange={(e) => set('clientId', e.target.value)}><option value="">Select a client…</option>{(clients.data || []).map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
+        <div className="im-field"><label>Client *</label><EntitySelect kind="client" value={f.clientId} onChange={(id) => set('clientId', id)} /></div>
         <div className="im-field"><label>Invoice type</label><select className="input" value={f.invoiceType} onChange={(e) => changeType(e.target.value)}>{(meta.data?.types || ['Managed Services', 'Other']).map((t: string) => <option key={t}>{t}</option>)}</select></div>
         <div className="im-field"><label>Template</label><div className="im-toggle"><button type="button" className={f.templateType === 'standard' ? 'on' : ''} onClick={() => set('templateType', 'standard')}>Standard</button><button type="button" className={f.templateType === 'split' ? 'on' : ''} onClick={() => set('templateType', 'split')}>Split between parties</button></div></div>
         <div className="im-field"><label>Pay into *</label><select className="input" value={f.bankAccountId} onChange={(e) => set('bankAccountId', e.target.value)}><option value="">Select an account…</option>{activeBanks.map((b) => <option key={b._id} value={b._id}>{b.bankName} — {b.accountName} ••••{b.accountLast4}</option>)}</select></div>

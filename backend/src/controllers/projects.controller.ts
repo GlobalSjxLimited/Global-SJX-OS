@@ -37,6 +37,7 @@ const projectBody = z.object({
   clientId: oidStr,
   practice: z.string().max(100).optional(),
   projectManagerId: oidStr,
+  coManagerIds: z.array(z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id')).max(20).optional(),
   team: z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(200).optional(),
   budget: z.coerce.number().min(0).optional(),
   revenue: z.coerce.number().min(0).optional(),
@@ -52,7 +53,13 @@ const projectBody = z.object({
 });
 
 const link = (id: unknown) => `/projects/${id}`;
-const isManager = (req: Request, p: any) => isLeader({ id: req.user!.id, role: req.user!.role, organizationId: req.user!.organizationId }) || oid(p.projectManagerId) === req.user!.id || req.user!.role === 'project_manager';
+/** the project manager plus any co-owners */
+const projectOwners = (p: any): string[] => Array.from(new Set([oid(p.projectManagerId), ...(p.coManagerIds || []).map(oid)].filter(Boolean) as string[]));
+const ownsProject = (p: any, me: string) => projectOwners(p).includes(me);
+/** a milestone's owner plus its co-owners */
+const milestoneOwners = (m: any): string[] => Array.from(new Set([oid(m.ownerId), ...(m.coOwnerIds || []).map(oid)].filter(Boolean) as string[]));
+const ownsMilestone = (m: any, me: string) => milestoneOwners(m).includes(me);
+const isManager = (req: Request, p: any) => isLeader({ id: req.user!.id, role: req.user!.role, organizationId: req.user!.organizationId }) || ownsProject(p, req.user!.id) || req.user!.role === 'project_manager';
 
 async function findProject(req: Request) {
   const project = await Project.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId }));
@@ -73,7 +80,7 @@ export const listProjects = asyncHandler(async (req: Request, res: Response) => 
 
   const projects = await Project.find(excludeDeleted({ $and: and }))
     .populate('clientId', 'name logoUrl')
-    .populate('projectManagerId', 'name avatarUrl')
+    .populate('projectManagerId', 'name avatarUrl').populate('coManagerIds', 'name avatarUrl')
     .sort('-createdAt');
   const manager = (p: any) => isManager(req, p);
   res.json({ success: true, data: projects.map((p) => ({ ...p.toObject(), permissions: { edit: manager(p), delete: manager(p), view: true } })) });
@@ -82,7 +89,7 @@ export const listProjects = asyncHandler(async (req: Request, res: Response) => 
 export const getProject = asyncHandler(async (req: Request, res: Response) => {
   const project = await Project.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId }))
     .populate('clientId')
-    .populate('projectManagerId', 'name avatarUrl email')
+    .populate('projectManagerId', 'name avatarUrl email').populate('coManagerIds', 'name avatarUrl email').populate('milestones.coOwnerIds', 'name')
     .populate('team', 'name avatarUrl jobTitle')
     .populate('milestones.ownerId', 'name')
     .populate('milestones.approverId', 'name')
@@ -142,10 +149,13 @@ export const createProject = asyncHandler(async (req: Request, res: Response) =>
   const orgId = req.user!.organizationId;
   if (d.startDate && d.endDate && d.endDate < d.startDate) throw ApiError.badRequest('End date cannot be before the start date');
   const pm = d.projectManagerId || req.user!.id;
-  await assertUsers(orgId, [pm, ...(d.team || [])]);
+  const co = Array.from(new Set((d.coManagerIds || []).filter((x) => x !== pm)));
+  await assertUsers(orgId, [pm, ...(d.team || []), ...co]);
   if (d.status && HOLD.has(d.status) && !d.holdReason) throw ApiError.badRequest('Say why the project is on hold or paused');
-  const project = await Project.create({ ...d, projectManagerId: pm, organizationId: orgId, heldAt: d.status && HOLD.has(d.status) ? new Date() : undefined });
+  const project = await Project.create({ ...d, projectManagerId: pm, coManagerIds: co, team: Array.from(new Set([...(d.team || []), ...co])), organizationId: orgId, heldAt: d.status && HOLD.has(d.status) ? new Date() : undefined });
   await audit(req, 'project.created', 'Project', String(project._id), { module: 'projects', summary: `Created project "${project.name}"` });
+  const newOwners = [pm, ...co].filter((x) => x && x !== req.user!.id);
+  if (newOwners.length) await notifyWork({ organizationId: orgId, userIds: newOwners, title: 'You own a new project', summary: `${req.user!.name} made you ${co.length ? 'an owner' : 'the owner'} of the project "${project.name}".`, rows: [['Project title', project.name]], link: link(project._id), type: 'project', cta: 'Open project' });
   res.status(201).json({ success: true, data: project });
 });
 
@@ -156,13 +166,14 @@ export const updateProject = asyncHandler(async (req: Request, res: Response) =>
   const orgId = req.user!.organizationId;
   const start = d.startDate ?? project.startDate; const end = d.endDate ?? project.endDate;
   if (start && end && end < start) throw ApiError.badRequest('End date cannot be before the start date');
-  await assertUsers(orgId, [d.projectManagerId, ...(d.team || [])]);
+  await assertUsers(orgId, [d.projectManagerId, ...(d.team || []), ...(d.coManagerIds || [])]);
+  const ownersBefore = projectOwners(project);
 
   const prev = project.status;
   const me = { id: req.user!.id, name: req.user!.name, role: req.user!.role, organizationId: orgId, modules: req.user!.modules };
   const fromInfo = { ip: req.ip, device: deviceLabel(String(req.headers['user-agent'] || '')) };
   if (d.status && d.status !== prev) {
-    const isOwner = oid(project.projectManagerId) === req.user!.id || ['super_admin', 'ceo'].includes(req.user!.role);
+    const isOwner = ownsProject(project, req.user!.id) || ['super_admin', 'ceo'].includes(req.user!.role);
     const openTasks = PROJECT_ENDING_SET.has(d.status) ? await Task.countDocuments(excludeDeleted({ organizationId: orgId, projectId: project._id, status: OPEN_FILTER })) : 0;
     const problems = projectStatusProblems({ from: prev, to: d.status, comment: d.statusComment || d.holdReason, holdReason: d.holdReason, isOwner, openTasks, force: d.force });
     if (problems.length) {
@@ -184,7 +195,15 @@ export const updateProject = asyncHandler(async (req: Request, res: Response) =>
   }
   const { holdReason: _hr, statusComment: _sc, force: _f, ...rest } = d as any;
   for (const [k, v] of Object.entries(rest)) if (v !== undefined) (project as any)[k] = v;
+  // co-owners never repeat the manager, and are always project members so they see everything the team sees
+  if (d.coManagerIds !== undefined || d.projectManagerId !== undefined) {
+    const pmId = oid(project.projectManagerId);
+    project.set('coManagerIds', Array.from(new Set((project.coManagerIds || []).map(oid).filter((x) => x && x !== pmId))));
+    project.set('team', Array.from(new Set([...(project.team || []).map(oid), ...project.coManagerIds.map(oid)].filter(Boolean))));
+  }
   await project.save();
+  const addedOwners = projectOwners(project).filter((x) => !ownersBefore.includes(x) && x !== req.user!.id);
+  if (addedOwners.length) await notifyWork({ organizationId: orgId, userIds: addedOwners, title: 'You now own a project', summary: `${req.user!.name} added you as an owner of the project "${project.name}".`, rows: [['Project title', project.name]], link: link(project._id), type: 'project', cta: 'Open project' });
   await audit(req, 'project.updated', 'Project', String(project._id), { module: 'projects', summary: `Updated project "${project.name}"`, meta: { fields: Object.keys(d), statusFrom: prev, statusTo: project.status } });
 
   if (statusNote) {
@@ -192,7 +211,7 @@ export const updateProject = asyncHandler(async (req: Request, res: Response) =>
     await postComment({ actor: me, entity, kind: 'status', status: { from: statusNote.from, to: statusNote.to }, body: statusNote.why, notify: 'all', from: fromInfo });
   }
   if (d.status && d.status !== prev && HOLD.has(d.status)) {
-    const people = Array.from(new Set([oid(project.projectManagerId), ...project.team.map(oid)])).filter((x) => x && x !== req.user!.id);
+    const people = Array.from(new Set([...projectOwners(project), ...project.team.map(oid)])).filter((x) => x && x !== req.user!.id);
     await notifyWork({ organizationId: orgId, userIds: people, title: `Project ${d.status === 'paused' ? 'paused' : 'on hold'}: ${project.name}`, summary: `${req.user!.name} put "${project.name}" ${d.status === 'paused' ? 'on pause' : 'on hold'}.`, rows: [['Project title', project.name], ['Reason', d.holdReason]], link: link(project._id), cta: 'See why', type: 'project', severity: 'warning' });
   }
   res.json({ success: true, data: project });
@@ -214,6 +233,27 @@ export const restoreProject = asyncHandler(async (req: Request, res: Response) =
   if (!project) throw ApiError.notFound('Deleted project not found');
   await (project as any).restore();
   res.json({ success: true, data: project });
+});
+
+/* --------------------------------- links ---------------------------------- */
+const linkIn = z.object({ name: z.string().trim().min(1).max(200), url: z.string().trim().min(1).max(500).refine((u) => /^https?:\/\//i.test(u), 'A link must start with https:// or http://'), note: z.string().max(1000).optional() });
+export const addProjectLink = asyncHandler(async (req: Request, res: Response) => {
+  const project = await findProject(req);
+  if (!isManager(req, project) && !(project.team || []).some((x: any) => oid(x) === req.user!.id)) throw ApiError.forbidden('Only project members can add links');
+  const d = linkIn.parse(req.body);
+  project.links.push({ ...d, kind: 'link', uploadedById: req.user!.id } as any);
+  await project.save();
+  await audit(req, 'project.link_added', 'Project', String(project._id), { module: 'projects', summary: `Added link "${d.name}" to "${project.name}"` });
+  res.status(201).json({ success: true, data: project.links[project.links.length - 1] });
+});
+export const removeProjectLink = asyncHandler(async (req: Request, res: Response) => {
+  const project = await findProject(req);
+  const l: any = project.links.id(req.params.linkId);
+  if (!l) throw ApiError.notFound('Link not found');
+  if (!isManager(req, project) && oid(l.uploadedById) !== req.user!.id) throw ApiError.forbidden('Only the person who added it or a project owner can remove this link');
+  l.deleteOne();
+  await project.save();
+  res.json({ success: true, data: { ok: true } });
 });
 
 /* ------------------------- comments / issues on a project ------------------------- */
@@ -269,6 +309,7 @@ const milestoneBody = z.object({
   description: z.string().max(10000).optional(),
   severity: z.enum(SEVERITIES).optional(),
   ownerId: oidStr,
+  coOwnerIds: z.array(z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id')).max(20).optional(),
   approverId: oidStr,
   startDate: dateIn,
   endDate: dateIn,
@@ -293,13 +334,14 @@ export const addMilestone = asyncHandler(async (req: Request, res: Response) => 
   if (!isManager(req, project)) throw ApiError.forbidden('Only the project manager or leadership can add milestones');
   const d = milestoneBody.parse(req.body);
   if (d.startDate && (d.endDate ?? d.dueDate) && (d.endDate ?? d.dueDate)! < d.startDate) throw ApiError.badRequest('End date cannot be before the start date');
-  await assertUsers(req.user!.organizationId, [d.ownerId, d.approverId]);
+  await assertUsers(req.user!.organizationId, [d.ownerId, d.approverId, ...(d.coOwnerIds || [])]);
   const m: any = project.milestones.create({ title: d.title });
   applyMilestone(m, d);
   project.milestones.push(m);
   await project.save();
   await audit(req, 'milestone.created', 'Project', String(project._id), { module: 'projects', summary: `Added milestone "${d.title}" to "${project.name}"` });
-  if (d.ownerId && d.ownerId !== req.user!.id) await notifyWork({ organizationId: req.user!.organizationId, userIds: [d.ownerId], title: 'You own a new milestone', summary: `${req.user!.name} made you owner of the milestone "${d.title}" on ${project.name}.`, rows: [['Milestone title', d.title], ['Project title', project.name], ['Severity', d.severity || 'major']], link: link(project._id), type: 'project', cta: 'Open project' });
+  const msOwners = Array.from(new Set([d.ownerId, ...(d.coOwnerIds || [])].filter(Boolean) as string[])).filter((x) => x !== req.user!.id);
+  if (msOwners.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: msOwners, title: 'You own a new milestone', summary: `${req.user!.name} made you owner of the milestone "${d.title}" on ${project.name}.`, rows: [['Milestone title', d.title], ['Project title', project.name], ['Severity', d.severity || 'major']], link: link(project._id), type: 'project', cta: 'Open project' });
   res.status(201).json({ success: true, data: m, hint: 'Assign at least one task to this milestone so its progress can be tracked.' });
 });
 
@@ -313,7 +355,7 @@ export const updateMilestone = asyncHandler(async (req: Request, res: Response) 
   const project = await findProject(req);
   const m: any = findMilestone(project, req.params.milestoneId);
   const manager = isManager(req, project);
-  const mine = oid(m.ownerId) === req.user!.id;
+  const mine = ownsMilestone(m, req.user!.id);
   if (!manager && !mine) throw ApiError.forbidden('Only the milestone owner, project manager or leadership can change this milestone');
   const d = milestoneBody.partial().parse(req.body);
   if (!manager) {
@@ -321,9 +363,13 @@ export const updateMilestone = asyncHandler(async (req: Request, res: Response) 
     if (bad.length) throw ApiError.forbidden(`Only the project manager can change: ${bad.join(', ')}`);
   }
   if (['completed', 'awaiting_approval'].includes(m.status)) throw ApiError.badRequest('This milestone is awaiting approval or complete. Ask the approver to send it back first.');
-  await assertUsers(req.user!.organizationId, [d.ownerId, d.approverId]);
+  await assertUsers(req.user!.organizationId, [d.ownerId, d.approverId, ...(d.coOwnerIds || [])]);
+  const msBefore = milestoneOwners(m);
   applyMilestone(m, d);
+  if (d.coOwnerIds !== undefined || d.ownerId !== undefined) m.coOwnerIds = Array.from(new Set((m.coOwnerIds || []).map(oid).filter((x: string) => x && x !== oid(m.ownerId))));
   await project.save();
+  const msAdded = milestoneOwners(m).filter((x) => !msBefore.includes(x) && x !== req.user!.id);
+  if (msAdded.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: msAdded, title: 'You own a milestone', summary: `${req.user!.name} added you as an owner of the milestone "${m.title}" on ${project.name}.`, rows: [['Milestone title', m.title], ['Project title', project.name]], link: link(project._id), type: 'project', cta: 'Open project' });
   await audit(req, 'milestone.updated', 'Project', String(project._id), { module: 'projects', summary: `Updated milestone "${m.title}"`, meta: { fields: Object.keys(d) } });
   res.json({ success: true, data: m });
 });
@@ -347,7 +393,7 @@ export const milestoneUpdate = asyncHandler(async (req: Request, res: Response) 
   const d = z.object({ body: z.string().trim().min(1).max(5000), kind: z.enum(['update', 'comment', 'blocker']).default('update') }).parse(req.body);
   m.updates.push({ authorId: req.user!.id, body: d.body, kind: d.kind });
   await project.save();
-  const people = Array.from(new Set([oid(project.projectManagerId), oid(m.ownerId), oid(m.approverId)])).filter((x) => x && x !== req.user!.id);
+  const people = Array.from(new Set([...projectOwners(project), ...milestoneOwners(m), oid(m.approverId)])).filter((x) => x && x !== req.user!.id);
   if (people.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: people, title: `Milestone ${d.kind}: ${m.title}`, summary: `${req.user!.name} posted ${d.kind === 'blocker' ? 'a blocker' : 'an update'} on the milestone "${m.title}".`, note: d.body, link: link(project._id), type: 'project', email: d.kind === 'blocker' });
   res.status(201).json({ success: true, data: m.updates[m.updates.length - 1] });
 });
@@ -355,7 +401,7 @@ export const milestoneUpdate = asyncHandler(async (req: Request, res: Response) 
 export const milestoneEvidence = asyncHandler(async (req: Request, res: Response) => {
   const project = await findProject(req);
   const m: any = findMilestone(project, req.params.milestoneId);
-  if (!isManager(req, project) && oid(m.ownerId) !== req.user!.id) throw ApiError.forbidden('Only the milestone owner or project manager can attach evidence');
+  if (!isManager(req, project) && !ownsMilestone(m, req.user!.id)) throw ApiError.forbidden('Only the milestone owner or project manager can attach evidence');
   if (['completed', 'awaiting_approval'].includes(m.status)) throw ApiError.badRequest('Evidence is locked while the milestone awaits approval or is complete');
   const d = docIn.parse(req.body);
   m.evidence.push({ ...d, kind: d.kind || 'evidence', uploadedById: req.user!.id });
@@ -367,7 +413,7 @@ export const milestoneEvidence = asyncHandler(async (req: Request, res: Response
 export const milestoneCriterion = asyncHandler(async (req: Request, res: Response) => {
   const project = await findProject(req);
   const m: any = findMilestone(project, req.params.milestoneId);
-  if (!isManager(req, project) && oid(m.ownerId) !== req.user!.id) throw ApiError.forbidden('Only the milestone owner or project manager can tick criteria');
+  if (!isManager(req, project) && !ownsMilestone(m, req.user!.id)) throw ApiError.forbidden('Only the milestone owner or project manager can tick criteria');
   if (['completed', 'awaiting_approval'].includes(m.status)) throw ApiError.badRequest('Criteria are locked while the milestone awaits approval');
   const { met } = z.object({ met: z.boolean() }).parse(req.body);
   const c = m.acceptanceCriteria.id(req.params.criterionId);
@@ -380,7 +426,7 @@ export const milestoneCriterion = asyncHandler(async (req: Request, res: Respons
 export const submitMilestone = asyncHandler(async (req: Request, res: Response) => {
   const project = await findProject(req);
   const m: any = findMilestone(project, req.params.milestoneId);
-  if (!isManager(req, project) && oid(m.ownerId) !== req.user!.id) throw ApiError.forbidden('Only the milestone owner or project manager can submit it');
+  if (!isManager(req, project) && !ownsMilestone(m, req.user!.id)) throw ApiError.forbidden('Only the milestone owner or project manager can submit it');
   if (['completed', 'awaiting_approval'].includes(m.status)) throw ApiError.badRequest('Already submitted');
   const { note } = z.object({ note: z.string().trim().max(5000).optional() }).parse(req.body);
   const stats = await milestoneStats(req.user!.organizationId, project._id, m._id);
@@ -405,8 +451,8 @@ export const submitMilestone = asyncHandler(async (req: Request, res: Response) 
 
 function mayApprove(req: Request, project: any, m: any) {
   const me = req.user!.id;
-  if (oid(m.ownerId) === me) return false; // never your own work
-  return oid(m.approverId) === me || oid(project.projectManagerId) === me || isTopLeader({ id: me, role: req.user!.role, organizationId: req.user!.organizationId });
+  if (ownsMilestone(m, me)) return false; // never your own work
+  return oid(m.approverId) === me || ownsProject(project, me) || isTopLeader({ id: me, role: req.user!.role, organizationId: req.user!.organizationId });
 }
 
 export const approveMilestone = asyncHandler(async (req: Request, res: Response) => {
@@ -422,7 +468,7 @@ export const approveMilestone = asyncHandler(async (req: Request, res: Response)
   m.approval = { ...(m.approval?.toObject?.() ?? {}), status: 'approved', decidedById: req.user!.id, decidedAt: new Date(), decisionNote: note, certificateNo: certificateNumber('MILE'), ribbon: ribbon || ribbonFor({ severity: m.severity, onTime, evidenceCount: m.evidence.length }) };
   await project.save();
   await audit(req, 'milestone.approved', 'Project', String(project._id), { module: 'projects', summary: `Approved milestone "${m.title}"` });
-  const people = Array.from(new Set([oid(m.ownerId), oid(project.projectManagerId)])).filter((x) => x && x !== req.user!.id);
+  const people = Array.from(new Set([...milestoneOwners(m), ...projectOwners(project)])).filter((x) => x && x !== req.user!.id);
   if (people.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: people, title: `Milestone approved: ${m.title}`, summary: `${req.user!.name} approved the milestone "${m.title}".`, rows: [['Ribbon', m.approval.ribbon], ['Certificate no.', m.approval.certificateNo]], note, link: link(project._id), type: 'project' });
   res.json({ success: true, data: m });
 });
@@ -438,7 +484,7 @@ export const rejectMilestone = asyncHandler(async (req: Request, res: Response) 
   m.updates.push({ authorId: req.user!.id, body: note, kind: 'update' });
   await project.save();
   await audit(req, 'milestone.sent_back', 'Project', String(project._id), { module: 'projects', summary: `Sent milestone "${m.title}" back` });
-  const people = Array.from(new Set([oid(m.ownerId), oid(project.projectManagerId)])).filter((x) => x && x !== req.user!.id);
+  const people = Array.from(new Set([...milestoneOwners(m), ...projectOwners(project)])).filter((x) => x && x !== req.user!.id);
   if (people.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: people, title: `Milestone sent back: ${m.title}`, summary: `${req.user!.name} sent the milestone "${m.title}" back with feedback.`, note, noteTone: 'warn', link: link(project._id), type: 'project', severity: 'warning' });
   res.json({ success: true, data: m });
 });
@@ -477,7 +523,7 @@ export const raiseMilestoneRisk = asyncHandler(async (req: Request, res: Respons
   const risk = await Risk.create({ organizationId: req.user!.organizationId, ...d, blocking: d.blocking || d.kind === 'blocker', category: 'project', relatedProjectId: project._id, relatedMilestoneId: m._id, raisedById: req.user!.id, ownerId: d.ownerId || m.ownerId || project.projectManagerId });
   await syncMilestoneBlocked(project._id, m._id);
   await audit(req, 'risk.created', 'Risk', String(risk._id), { module: 'risks', summary: `${d.kind} "${d.title}" raised on milestone "${m.title}"`, meta: { blocking: risk.blocking } });
-  const people = Array.from(new Set([oid(project.projectManagerId), oid(m.ownerId)])).filter((x) => x && x !== req.user!.id);
+  const people = Array.from(new Set([...projectOwners(project), ...milestoneOwners(m)])).filter((x) => x && x !== req.user!.id);
   if (people.length) await notifyWork({ organizationId: req.user!.organizationId, userIds: people, title: `${risk.blocking ? 'Blocker' : 'Risk'} on milestone: ${d.title}`, summary: `${req.user!.name} raised a ${d.kind} on the milestone "${m.title}".`, rows: [['Risk title', d.title], ['Severity', d.severity], ['Halting the milestone', risk.blocking ? 'Yes' : 'No']], note: d.description, noteTone: risk.blocking ? 'danger' : 'warn', link: link(project._id), type: 'risk', severity: risk.blocking ? 'high' : 'warning' });
   res.status(201).json({ success: true, data: risk });
 });
@@ -509,7 +555,7 @@ export const requestProjectClosure = asyncHandler(async (req: Request, res: Resp
   const b = z.object({ to: z.enum(['closure', 'inactive']), comment: z.string().trim().min(3, 'Say why the project should be closed') }).parse(req.body);
   const ownerId = oid(project.projectManagerId);
   if (!ownerId) throw ApiError.badRequest('This project has no owner to ask');
-  if (ownerId === req.user!.id) throw ApiError.badRequest('You own this project, so you can change its status yourself.');
+  if (ownsProject(project, req.user!.id)) throw ApiError.badRequest('You own this project, so you can change its status yourself.');
   const me = { id: req.user!.id, name: req.user!.name, role: req.user!.role, organizationId: req.user!.organizationId, modules: req.user!.modules };
   const entity = await loadEntity(me, 'project', String(project._id));
   const label = b.to === 'closure' ? 'close this project' : 'make this project inactive';

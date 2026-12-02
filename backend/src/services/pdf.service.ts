@@ -158,3 +158,46 @@ export async function reportPdf(r: ReportPdfInput): Promise<Buffer> {
   return collect(doc);
 }
 export { round2 };
+
+/* ------------------- Estimates, sales orders and credit notes -------------- */
+const SALES_TITLES: Record<string, string> = { purchase_order: 'PURCHASE ORDER', vendor_credit: 'VENDOR CREDIT', estimate: 'ESTIMATE', sales_order: 'SALES ORDER', credit_note: 'CREDIT NOTE' };
+export async function salesDocPdf(sd: any, client: any): Promise<Buffer> {
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `${SALES_TITLES[sd.type]} ${sd.number}`, Author: 'Global SJX Limited' } });
+  header(doc, `${SALES_TITLES[sd.type]}${sd.status === 'void' ? ' — VOID' : ''}`, sd.number);
+  let y = doc.y;
+  doc.fillColor(MUTED).fontSize(8).font('Helvetica-Bold').text(sd.type === 'credit_note' ? 'CREDIT TO' : 'PREPARED FOR', 40, y);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(11).text(client?.name || '—', 40, y + 12);
+  const contact = client?.contacts?.[0];
+  doc.font('Helvetica').fontSize(9).fillColor(MUTED).text([contact?.name, contact?.email, client?.country].filter(Boolean).join('\n'), 40, y + 28);
+  const meta: Array<[string, string]> = [['Date', d(sd.issueDate)], ...(sd.expiryDate ? [[sd.type === 'estimate' ? 'Valid until' : 'Expected', d(sd.expiryDate)] as [string, string]] : []), ['Currency', sd.currency]];
+  if (sd.referenceNo) meta.push(['Reference', sd.referenceNo]);
+  if (sd.type === 'credit_note' && sd.reason) meta.push(['Reason', sd.reason]);
+  meta.forEach(([k, v], i) => { doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(k, 350, y + i * 14, { width: 90 }); doc.fillColor(INK).font('Helvetica-Bold').text(v, 440, y + i * 14, { width: 115, align: 'right' }); });
+  y = Math.max(y + 90, y + meta.length * 14 + 14);
+  if (sd.subject) { doc.fillColor(INK).font('Helvetica-Bold').fontSize(10).text(sd.subject, 40, y, { width: 515 }); y += 20; }
+  doc.rect(40, y, 515, 22).fill(INK); doc.fillColor('#fff').font('Helvetica-Bold').fontSize(9);
+  doc.text('Description', 48, y + 7, { width: 270 }).text('Qty', 320, y + 7, { width: 40, align: 'right' }).text('Unit fee', 365, y + 7, { width: 80, align: 'right' }).text('Amount', 450, y + 7, { width: 98, align: 'right' });
+  y += 26; doc.font('Helvetica').fillColor(INK);
+  for (const it of sd.items) {
+    const h = Math.max(doc.heightOfString(it.description, { width: 270 }), 12) + 8;
+    if (y + h > 740) { doc.addPage(); y = 50; }
+    doc.fontSize(9).text(it.description, 48, y, { width: 270 }).text(String(it.quantity), 320, y, { width: 40, align: 'right' }).text(fmtMoney(it.unitFee, ''), 365, y, { width: 80, align: 'right' }).text(fmtMoney(it.amount, ''), 450, y, { width: 98, align: 'right' });
+    y += h; doc.moveTo(40, y - 3).lineTo(555, y - 3).lineWidth(0.4).strokeColor('#ddd').stroke();
+  }
+  y += 6;
+  const totals: Array<[string, string, boolean?]> = [['Subtotal', fmtMoney(sd.subtotal, sd.currency)], [`VAT (${sd.vatRate}%)`, fmtMoney(sd.vatAmount, sd.currency)], ['Total', fmtMoney(sd.total, sd.currency), true]];
+  if (sd.type === 'credit_note') totals.push(['Credit remaining', fmtMoney(sd.unapplied, sd.currency)]);
+  for (const [k, v, bold] of totals) { doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(bold ? 11 : 9).fillColor(bold ? MAGENTA : INK).text(k, 320, y, { width: 120 }).text(v, 440, y, { width: 115, align: 'right' }); y += bold ? 18 : 14; }
+  y += 10;
+  for (const [title, text] of [['Notes', sd.notes], ['Terms', sd.terms]] as Array<[string, string]>) if (text) { if (y > 700) { doc.addPage(); y = 50; } doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(8.5).text(title.toUpperCase(), 40, y); doc.font('Helvetica').fontSize(9).fillColor(INK).text(text, 40, y + 11, { width: 515 }); y = doc.y + 10; }
+  doc.fontSize(7.5).fillColor(MUTED).text(sd.type === 'estimate' ? 'This estimate is not an invoice. Prices are valid until the date shown.' : 'Thank you for your business.', 40, 790, { width: 515, align: 'center' });
+  return collect(doc);
+}
+
+/** Purchase orders and vendor credits reuse the sales-document layout (unit price shown as unit fee). */
+export async function purchaseDocPdf(pd: any, vendor: any): Promise<Buffer> {
+  const o = typeof pd.toObject === 'function' ? pd.toObject() : { ...pd };
+  o.items = (o.items || []).map((i: any) => ({ ...i, unitFee: i.unitPrice }));
+  o.expiryDate = o.expectedDate; o.subject = o.subject || undefined;
+  return salesDocPdf(o, { name: vendor?.name, contacts: vendor?.contacts, country: vendor?.address });
+}

@@ -58,6 +58,11 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Invoices', to: '/invoices', icon: <FileSpreadsheet /> },
       { label: 'Bank Accounts', to: '/accounts', icon: <Landmark /> },
       { label: 'Taxes & Rates', to: '/taxes', icon: <Percent /> },
+      { label: 'Sales documents', to: '/sales-documents', icon: <FileSpreadsheet /> },
+      { label: 'Purchases', to: '/purchases', icon: <FileSpreadsheet /> },
+      { label: 'Banking', to: '/banking', icon: <Scale /> },
+      { label: 'Accounting', to: '/ledger', icon: <BookOpen /> },
+      { label: 'Financial Reports', to: '/financial-reports', icon: <FileBarChart /> },
     ],
   },
   {

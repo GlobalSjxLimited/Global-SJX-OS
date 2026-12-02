@@ -16,11 +16,11 @@ export interface AccessScope {
 }
 
 export async function loadScope(actor: Actor): Promise<AccessScope> {
-  const projects = await Project.find(excludeDeleted({ organizationId: actor.organizationId, $or: [{ team: actor.id }, { projectManagerId: actor.id }] })).select('_id projectManagerId').lean();
+  const projects = await Project.find(excludeDeleted({ organizationId: actor.organizationId, $or: [{ team: actor.id }, { projectManagerId: actor.id }, { coManagerIds: actor.id }] })).select('_id projectManagerId coManagerIds').lean();
   return {
     actor,
     memberProjectIds: projects.map((p: any) => String(p._id)),
-    managedProjectIds: projects.filter((p: any) => String(p.projectManagerId) === actor.id).map((p: any) => String(p._id)),
+    managedProjectIds: projects.filter((p: any) => String(p.projectManagerId) === actor.id || (p.coManagerIds || []).some((x: any) => String(x) === actor.id)).map((p: any) => String(p._id)),
   };
 }
 

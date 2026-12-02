@@ -31,7 +31,7 @@ const safeEq = (a: string, b: string) => { const x = Buffer.from(a); const y = B
 
 router.post('/email/:orgId', hookLimiter, form, asyncHandler(async (req, res) => {
   const supplied = String(req.headers['x-intake-secret'] || req.query.secret || '');
-  const org = await Organization.findOne({ _id: req.params.orgId.match(/^[a-f\d]{24}$/i) ? req.params.orgId : null, isActive: true }).select('+intake.secretHash intake');
+  const org = await Organization.findOne({ _id: req.params.orgId.match(/^[a-f\d]{24}$/i) ? req.params.orgId : null, isActive: true }).select('+intake.secretHash');
   // Same answer for "no such organisation" and "wrong secret" so ids cannot be probed.
   if (!org || !org.intake?.enabled || !(org.intake as any).secretHash || !supplied || !safeEq(sha(supplied), String((org.intake as any).secretHash))) {
     logger.warn({ ip: req.ip, orgId: req.params.orgId }, 'intake webhook rejected');

@@ -11,6 +11,8 @@ const milestoneSchema = new Schema(
     description: { type: String },
     severity: { type: String, enum: SEVERITIES, default: 'major' },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    /** more people who own this milestone together with ownerId */
+    coOwnerIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     approverId: { type: Schema.Types.ObjectId, ref: 'User' },
     startDate: { type: Date },
     endDate: { type: Date },
@@ -72,7 +74,11 @@ const projectSchema = new Schema(
       ],
     },
     projectManagerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    /** more project owners with the same rights as the project manager (they are always also in team) */
+    coManagerIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     team: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+    /** useful links: Google Docs/Sheets/Drive, SharePoint, Figma, Jira, anything with an address */
+    links: [documentSchema],
     budget: { type: Number, default: 0 },
     revenue: { type: Number, default: 0 },
     currency: { type: String, default: 'NGN' },

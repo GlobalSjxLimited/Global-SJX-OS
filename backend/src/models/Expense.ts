@@ -27,7 +27,8 @@ const attachmentSchema = new Schema(
 const itemSchema = new Schema({
   category: { type: String, enum: EXPENSE_CATEGORIES, required: true },
   description: { type: String, required: true, trim: true },
-  vendor: { type: String, trim: true },
+  vendor: { type: String, trim: true }, // name as shown on the claim (copied from the registered vendor, or typed)
+  vendorId: ref('Vendor'), // set when the item was bought from a registered vendor
   date: { type: Date, required: true },
   quantity: { type: Number, default: 1, min: 0 },
   unitAmount: { type: Number, default: 0, min: 0 },

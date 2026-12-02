@@ -17,6 +17,8 @@ router.patch('/:id', manageProjects, c.updateProject);
 router.delete('/:id', manageProjects, c.deleteProject);
 router.post('/:id/restore', manageProjects, c.restoreProject);
 router.post('/:id/comments', c.addProjectComment);
+router.post('/:id/links', c.addProjectLink);
+router.delete('/:id/links/:linkId', c.removeProjectLink);
 router.post('/:id/request-closure', c.requestProjectClosure);
 // raise an opportunity from this project — open to the project's own team as well as sales (checked in the handler)
 router.post('/:id/opportunity', createFromProject);

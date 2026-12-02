@@ -1,3 +1,4 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, apiErrorMessage } from '@/lib/api';
@@ -80,7 +81,7 @@ export function OpportunityModal({ open, id, meta, defaults, refresh, onClose, o
           {tab === 'details' && (
             <div className="form-grid">
               <div className="field full"><label htmlFor="op-title">Opportunity title *</label><input id="op-title" className="input" value={f.title || ''} onChange={(e) => set('title', e.target.value)} /></div>
-              <div className="field"><label htmlFor="op-client">Client</label><select id="op-client" className="input" value={f.clientId || ''} onChange={(e) => set('clientId', e.target.value)}><option value="">Not a client yet</option>{(clients.data || []).map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
+              <div className="field"><label htmlFor="op-client">Client</label><EntitySelect id="op-client" kind="client" value={f.clientId || ''} emptyLabel="Not a client yet" onChange={(id) => set('clientId', id)} /></div>
               <div className="field"><label htmlFor="op-pros">{f.clientId ? 'Prospect name (not needed)' : 'Prospect name *'}</label><input id="op-pros" className="input" disabled={!!f.clientId} value={f.prospectName || ''} onChange={(e) => set('prospectName', e.target.value)} /></div>
               <div className="field"><label htmlFor="op-val">Value</label><input id="op-val" className="input" type="number" min={0} value={f.value} onChange={(e) => set('value', e.target.value)} /></div>
               <div className="field"><label htmlFor="op-prob">Probability (%) <small className="text-muted">{id ? '' : '— set from the stage if empty'}</small></label><input id="op-prob" className="input" type="number" min={0} max={100} value={f.probability} onChange={(e) => set('probability', e.target.value)} /></div>

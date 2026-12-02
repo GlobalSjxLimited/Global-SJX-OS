@@ -1,3 +1,4 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useMemo, useState } from 'react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -16,7 +17,7 @@ export function ProjectModal({ open, onClose, onSaved, project, defaults }: { op
   const { showError, showSuccess } = useToast();
   const editing = !!project;
   const [raw, setF] = useState<any>({});
-  const f = useMemo(() => ({ name: '', overview: '', clientId: '', practice: '', projectManagerId: '', team: [], budget: 0, revenue: 0, startDate: '', endDate: '', status: 'initiation', statusComment: '', force: false, holdReason: '', health: 'on_track', ...raw }), [raw]);
+  const f = useMemo(() => ({ name: '', overview: '', clientId: '', practice: '', projectManagerId: '', coManagerIds: [], team: [], budget: 0, revenue: 0, startDate: '', endDate: '', status: 'initiation', statusComment: '', force: false, holdReason: '', health: 'on_track', ...raw }), [raw]);
   const [clients, setClients] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -24,10 +25,10 @@ export function ProjectModal({ open, onClose, onSaved, project, defaults }: { op
     if (!open) return;
     api.get('/clients').then((r) => setClients(r.data.data)).catch(() => setClients([]));
     if (project) {
-      setF({ name: project.name, overview: project.overview || '', clientId: idOf(project.clientId), practice: project.practice || '', projectManagerId: idOf(project.projectManagerId), team: (project.team || []).map(idOf),
+      setF({ name: project.name, overview: project.overview || '', clientId: idOf(project.clientId), practice: project.practice || '', projectManagerId: idOf(project.projectManagerId), coManagerIds: (project.coManagerIds || []).map(idOf), team: (project.team || []).map(idOf),
         budget: project.budget ?? 0, revenue: project.revenue ?? 0, startDate: toInputDate(project.startDate), endDate: toInputDate(project.endDate), status: project.status, statusComment: '', force: false, holdReason: '', health: project.health || 'on_track' });
     } else {
-      setF({ name: '', overview: '', clientId: defaults?.clientId || '', practice: '', projectManagerId: user?.id || '', team: [], budget: 0, revenue: 0, startDate: toInputDate(new Date()), endDate: '', status: 'initiation', statusComment: '', force: false, holdReason: '', health: 'on_track' });
+      setF({ name: '', overview: '', clientId: defaults?.clientId || '', practice: '', projectManagerId: user?.id || '', coManagerIds: [], team: [], budget: 0, revenue: 0, startDate: toInputDate(new Date()), endDate: '', status: 'initiation', statusComment: '', force: false, holdReason: '', health: 'on_track' });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project]);
@@ -42,7 +43,7 @@ export function ProjectModal({ open, onClose, onSaved, project, defaults }: { op
   async function save() {
     setBusy(true);
     try {
-      const body: any = { name: f.name.trim(), overview: f.overview || undefined, clientId: f.clientId || undefined, practice: f.practice || undefined, projectManagerId: f.projectManagerId || undefined, team: f.team,
+      const body: any = { name: f.name.trim(), overview: f.overview || undefined, clientId: f.clientId || undefined, practice: f.practice || undefined, projectManagerId: f.projectManagerId || undefined, coManagerIds: (f.coManagerIds || []).filter((x: string) => x !== f.projectManagerId), team: f.team,
         budget: Number(f.budget) || 0, revenue: Number(f.revenue) || 0, startDate: f.startDate || undefined, endDate: f.endDate || undefined, status: f.status, health: f.health };
       if (changing) { body.statusComment = f.statusComment.trim(); if (holding) body.holdReason = f.statusComment.trim(); if (f.force) body.force = true; }
       if (editing && !f.endDate) body.endDate = null;
@@ -60,7 +61,7 @@ export function ProjectModal({ open, onClose, onSaved, project, defaults }: { op
       <div className="form-grid">
         <div className="field full"><label>Project title *</label><input className="input" value={f.name || ''} onChange={(e) => set('name', e.target.value)} autoFocus /></div>
         <div className="field full"><label>Overview</label><RichTextEditor value={f.overview || ''} onChange={(h) => set('overview', h)} minHeight={100} compact /></div>
-        <div className="field"><label>Client</label><select className="input" value={f.clientId || ''} onChange={(e) => set('clientId', e.target.value)}><option value="">Internal</option>{clients.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
+        <div className="field"><label>Client</label><EntitySelect kind="client" value={f.clientId || ''} emptyLabel="Internal" onChange={(id) => set('clientId', id)} /></div>
         <div className="field"><label>Practice</label><select className="input" value={f.practice || ''} onChange={(e) => set('practice', e.target.value)}><option value="">—</option>{PRACTICES.map((p) => <option key={p}>{p}</option>)}</select></div>
         <div className="field"><label>Start date</label><input className="input" type="date" value={f.startDate || ''} onChange={(e) => set('startDate', e.target.value)} /></div>
         <div className="field"><label>End date (optional — leave empty for ongoing work)</label><input className="input" type="date" min={f.startDate || undefined} value={f.endDate || ''} onChange={(e) => set('endDate', e.target.value)} />{dateBad && <small style={{ color: '#e5484d' }}>End date is before the start date.</small>}</div>
@@ -71,6 +72,7 @@ export function ProjectModal({ open, onClose, onSaved, project, defaults }: { op
         {changing && <div className="field full"><label>{holding ? `Why is this project on hold? *` : `Why is the status changing to ${PROJECT_LABEL[f.status] || f.status}? *`}</label><textarea className="input" rows={3} value={f.statusComment} onChange={(e) => set('statusComment', e.target.value)} placeholder="This goes into the project conversation for everyone on the project." /></div>}
         {ending && <div className="field full"><div className="callout" style={{ fontSize: 13 }}>Only the project owner can close a project or make it inactive.{needForce && <> <strong>{needForce}</strong></>}</div>{needForce && <label style={{ display: 'flex', gap: 8, marginTop: 8 }}><input type="checkbox" checked={f.force} onChange={(e) => set('force', e.target.checked)} /> Close anyway. The open tasks stay as they are.</label>}</div>}
         <div className="field full"><label>Project manager</label><PeoplePicker single value={f.projectManagerId ? [f.projectManagerId] : []} onChange={(ids) => set('projectManagerId', ids[0] || '')} /></div>
+        <div className="field full"><label>More project owners <span className="text-muted" style={{ fontWeight: 400 }}>(same rights as the manager — they can edit, approve milestones and close the project)</span></label><PeoplePicker value={f.coManagerIds || []} exclude={f.projectManagerId ? [f.projectManagerId] : []} onChange={(ids) => set('coManagerIds', ids)} placeholder="Add another owner…" /></div>
         <div className="field full"><label>Team</label><PeoplePicker value={f.team || []} onChange={(ids) => set('team', ids)} /></div>
       </div>
     </Modal>

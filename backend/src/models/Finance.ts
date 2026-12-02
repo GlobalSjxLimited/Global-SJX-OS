@@ -171,6 +171,11 @@ const invoiceSchema = new Schema(
     paidAt: { type: Date },
     voidReason: { type: String },
     reminders: { count: { type: Number, default: 0 }, lastAt: { type: Date } },
+    /** Credit notes applied against this invoice (see SalesDoc credit notes) */
+    creditsApplied: [{ creditNoteId: ref('SalesDoc'), creditNoteNo: String, amount: { type: Number, required: true }, appliedOn: { type: Date, default: Date.now }, byId: ref('User') }],
+    creditTotal: { type: Number, default: 0 },
+    recurringId: ref('RecurringInvoice'),
+    sourceDocId: ref('SalesDoc'), // estimate / sales order this invoice was created from
     payments: [
       {
         amount: { type: Number, required: true },
@@ -204,7 +209,8 @@ export function computeInvoice(inv: any) {
   inv.totalNgn = round2(inv.total * (inv.currency === 'NGN' ? 1 : inv.exchangeRate || 1));
   inv.amountPaid = r(inv.payments.reduce((s: number, p: any) => s + p.amount, 0));
   inv.whtCredited = r(inv.payments.reduce((s: number, p: any) => s + (p.whtDeducted || 0), 0));
-  inv.balance = r(Math.max(inv.total - inv.amountPaid - inv.whtCredited, 0));
+  inv.creditTotal = r((inv.creditsApplied || []).reduce((s: number, c: any) => s + c.amount, 0));
+  inv.balance = r(Math.max(inv.total - inv.amountPaid - inv.whtCredited - inv.creditTotal, 0));
 }
 
 export const round3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;

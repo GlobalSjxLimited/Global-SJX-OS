@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowLeft, Building2, CalendarDays, CalendarPlus, Chevro
 import { RichTextRenderer } from '@/components/ui/RichText';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/useApi';
+import { CopyLinkButton, LinksPanel } from '@/components/ui/SmartLink';
 import { Badge, statusTone } from '@/components/ui/Badge';
 import { Discussion } from '@/components/discussion/Discussion';
 import { AuditStamp } from '@/components/ui/AuditStamp';
@@ -95,7 +96,7 @@ function MilestoneDetail({ project, milestone, canManage, tasks, onClose, onChan
   const [meet, setMeet] = useState(false);
   const m = milestone;
   const base = `/projects/${project._id}/milestones/${m._id}`;
-  const isOwner = idOf(m.ownerId) === user?.id;
+  const isOwner = idOf(m.ownerId) === user?.id || (m.coOwnerIds || []).some((x: any) => idOf(x) === user?.id);
   const perms = { edit: canManage || isOwner, submit: canManage || isOwner, approve: (idOf(m.approverId) === user?.id || canManage) && !isOwner, manage: canManage, isOwner };
   const mt = tasks.filter((t) => idOf(t.milestoneId) === m._id && !t.parentTaskId);
   const locked = ['awaiting_approval', 'completed'].includes(m.status);
@@ -103,7 +104,7 @@ function MilestoneDetail({ project, milestone, canManage, tasks, onClose, onChan
     <Modal open onClose={onClose} size="xwide" title={`Milestone — ${m.title}`}>
       <div className="stack">
         <div className="row-gap"><SeverityBadge value={m.severity} /><Badge tone={statusTone(m.status)}>{label(m.status)}</Badge>{m.blocked && <Badge tone="danger"><AlertTriangle size={11} /> Blocked</Badge>}
-          <span className="text-muted" style={{ fontSize: 13 }}>{fdate(m.startDate)} → {fdate(m.endDate || m.dueDate)} · Owner {nm(m.ownerId) || '—'} · Approver {nm(m.approverId) || 'project manager'}</span></div>
+          <span className="text-muted" style={{ fontSize: 13 }}>{fdate(m.startDate)} → {fdate(m.endDate || m.dueDate)} · {[nm(m.ownerId), ...(m.coOwnerIds || []).map(nm)].filter(Boolean).length > 1 ? 'Owners' : 'Owner'} {[nm(m.ownerId), ...(m.coOwnerIds || []).map(nm)].filter(Boolean).join(', ') || '—'} · Approver {nm(m.approverId) || 'project manager'}</span></div>
         {m.description && <p style={{ fontSize: 14 }}>{m.description}</p>}
         <div><div className="flex-between" style={{ fontSize: 13, marginBottom: 4 }}><span>{m.tasks.done} of {m.tasks.total} tasks done</span><strong>{m.tasks.percent}%</strong></div><Progress pct={m.tasks.percent} /></div>
 
@@ -154,7 +155,8 @@ export function ProjectDetail() {
   if (error || !data) return <div><Link to="/projects" className="btn btn-ghost btn-sm"><ArrowLeft size={14} /> Projects</Link><ErrorNote message={error || 'Project not found'} /></div>;
   const { project, risks, meetings, documents, taskStats, permissions } = data;
   const ownerId = String(project.projectManagerId?._id || project.projectManagerId || '');
-  const iOwn = !!user && (user.id === ownerId || ['super_admin', 'ceo'].includes(user.role));
+  const ownerNames = [project.projectManagerId?.name, ...(project.coManagerIds || []).map((x: any) => x?.name)].filter(Boolean) as string[];
+  const iOwn = !!user && (user.id === ownerId || (project.coManagerIds || []).some((x: any) => idOf(x) === user.id) || ['super_admin', 'ceo'].includes(user.role));
   const canAskToClose = !iOwn && ['initiation', 'planning', 'execution', 'monitoring', 'active'].includes(project.status);
   async function sendCloseRequest() {
     if (!reqClose) return;
@@ -185,7 +187,7 @@ export function ProjectDetail() {
     <div>
       <div className="flex-between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
         <Link to="/projects" className="btn btn-ghost btn-sm"><ArrowLeft size={14} /> Projects</Link>
-        <div className="row-gap"><QuarterFilter value={quarter} onChange={setQuarter} /><button className="btn btn-ghost btn-sm" onClick={() => setRaise(true)}><TrendingUp size={14} /> Raise opportunity</button>{canAskToClose && <button className="btn btn-ghost btn-sm" onClick={() => setReqClose({ to: 'closure', comment: '' })}>Request closure</button>}<button className="btn btn-ghost btn-sm" onClick={aiReport}>AI status report</button>
+        <div className="row-gap"><CopyLinkButton /><QuarterFilter value={quarter} onChange={setQuarter} /><button className="btn btn-ghost btn-sm" onClick={() => setRaise(true)}><TrendingUp size={14} /> Raise opportunity</button>{canAskToClose && <button className="btn btn-ghost btn-sm" onClick={() => setReqClose({ to: 'closure', comment: '' })}>Request closure</button>}<button className="btn btn-ghost btn-sm" onClick={aiReport}>AI status report</button>
           <RowActions permissions={{ view: true, edit: permissions?.edit, delete: permissions?.delete }} onEdit={() => setEditing(true)} onDelete={removeProject} /></div>
       </div>
 
@@ -199,7 +201,7 @@ export function ProjectDetail() {
           <span><Building2 size={14} /> {project.clientId?.name || 'Internal project'}</span>
           {project.practice && <span><Layers size={14} /> {project.practice}</span>}
           <span><CalendarDays size={14} /> {fdate(project.startDate)} → {project.endDate ? fdate(project.endDate) : 'ongoing'}</span>
-          <span><UserRound size={14} /> {project.projectManagerId?.name || 'No manager'}</span>
+          <span><UserRound size={14} /> {ownerNames.length ? `${ownerNames.length > 1 ? 'Owners: ' : ''}${ownerNames.join(', ')}` : 'No manager'}</span>
         </div>
         <AuditStamp doc={project} style={{ marginBottom: 10 }} />
         <div className="proj-progress" title={`${pct}% of tasks complete`}>
@@ -253,7 +255,7 @@ export function ProjectDetail() {
               <div key={m._id} className="card card-hover" style={{ cursor: 'pointer' }} onClick={() => setOpenMs(m._id)}>
                 <div className="flex-between" style={{ gap: 10, alignItems: 'flex-start' }}>
                   <div style={{ minWidth: 0 }}><strong style={{ fontSize: 15 }}>{m.title}</strong>
-                    <div className="text-muted" style={{ fontSize: 12.5 }}>{fdate(m.startDate)} → {fdate(m.endDate || m.dueDate)} · Owner {nm(m.ownerId) || '—'}</div></div>
+                    <div className="text-muted" style={{ fontSize: 12.5 }}>{fdate(m.startDate)} → {fdate(m.endDate || m.dueDate)} · {[nm(m.ownerId), ...(m.coOwnerIds || []).map(nm)].filter(Boolean).length > 1 ? 'Owners' : 'Owner'} {[nm(m.ownerId), ...(m.coOwnerIds || []).map(nm)].filter(Boolean).join(', ') || '—'}</div></div>
                   <div className="row-gap" onClick={(e) => e.stopPropagation()}><SeverityBadge value={m.severity} /><Badge tone={statusTone(m.status)}>{label(m.status)}</Badge>{m.blocked && <Badge tone="danger">Blocked</Badge>}
                     <RowActions permissions={{ view: true, edit: canManage, delete: canManage }} onView={() => setOpenMs(m._id)} onEdit={() => setMsModal({ ms: m })} onDelete={() => deleteMs(m)} /></div>
                 </div>
@@ -277,6 +279,9 @@ export function ProjectDetail() {
           {meetings.length === 0 ? <Empty title="No meetings yet" /> : <div className="stack">{meetings.map((m: any) => (<Link key={m._id} to="/meetings" className="card flex-between"><span style={{ fontWeight: 600 }}>{m.title}</span><span className="text-muted" style={{ fontSize: 12.5 }}>{fdatetime(m.date)} · {providerLabel(m.provider)}</span></Link>))}</div>}</div>)}
 
         {tab === 'documents' && (<div>
+          <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Links ({(project.links || []).length})</h3>
+          <div className="card" style={{ marginBottom: 18 }}><LinksPanel items={project.links || []} canAdd={!!user} canRemove={!!permissions?.edit} addUrl={`/projects/${id}/links`} removeUrl={(lid) => `/projects/${id}/links/${lid}`} onChanged={reload} /></div>
+          <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Files</h3>
           <div className="flex-between" style={{ marginBottom: 12 }}><span /><button className="btn btn-primary btn-sm" onClick={() => setDocs(true)}><Plus size={14} /> Upload documents</button></div>
           {documents.length === 0 ? <Empty title="No documents linked to this project" /> : <div className="stack">{documents.map((d: any) => (<div key={d._id} className="card flex-between"><span>{d.title}</span><Badge tone="neutral">{d.category}</Badge></div>))}</div>}</div>)}
 

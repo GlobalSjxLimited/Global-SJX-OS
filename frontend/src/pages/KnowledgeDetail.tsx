@@ -1,3 +1,4 @@
+import { EntitySelect } from '@/components/ui/EntitySelect';
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Eye, Pencil, Trash2, FolderKanban, Globe, EyeOff, Reply, MessageSquare } from 'lucide-react';
@@ -177,7 +178,7 @@ export function KnowledgeDetail() {
             <div className="field"><label>Status</label><select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
             <div className="field full"><label>Categories</label><TagInput value={form.categories} onChange={(v) => setForm({ ...form, categories: v })} suggestions={allCategories} placeholder="Add a category" /></div>
             <div className="field full"><label>Tags</label><TagInput value={form.tags} onChange={(v) => setForm({ ...form, tags: v })} /></div>
-            <div className="field full"><label>Related project (optional)</label><select className="input" value={form.relatedProjectId} onChange={(e) => setForm({ ...form, relatedProjectId: e.target.value })}><option value="">None</option>{projects.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}</select></div>
+            <div className="field full"><label>Related project (optional)</label><EntitySelect kind="project" value={form.relatedProjectId} emptyLabel="None" onChange={(id) => setForm({ ...form, relatedProjectId: id })} /></div>
             <div className="field full"><label>Summary</label><textarea className="input" maxLength={300} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></div>
             <div className="field full"><label>Content *</label><RichTextEditor value={form.content} onChange={(h) => setForm((f: any) => ({ ...f, content: h }))} minHeight={260} /></div>
           </div>

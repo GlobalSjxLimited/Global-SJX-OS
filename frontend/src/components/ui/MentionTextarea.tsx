@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { LinkifiedText } from './SmartLink';
 
 interface MentionTextareaProps {
   value: string;
@@ -113,7 +114,7 @@ export function MentionText({ text }: { text: string }) {
             </span>
           );
         }
-        return <span key={i}>{part}</span>;
+        return <span key={i}><LinkifiedText text={part} /></span>;
       })}
     </>
   );

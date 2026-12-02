@@ -13,7 +13,7 @@ export function MilestoneModal({ open, onClose, projectId, milestone, onSaved }:
   const { showError, showSuccess } = useToast();
   const editing = !!milestone;
   const [raw, setF] = useState<any>({});
-  const f = useMemo(() => ({ title: '', description: '', severity: 'major', ownerId: '', approverId: '', startDate: '', endDate: '', requireEvidence: true, status: 'pending', ...raw }), [raw]);
+  const f = useMemo(() => ({ title: '', description: '', severity: 'major', ownerId: '', coOwnerIds: [], approverId: '', startDate: '', endDate: '', requireEvidence: true, status: 'pending', ...raw }), [raw]);
   const [crit, setCrit] = useState<string[]>([]);
   const [newCrit, setNewCrit] = useState('');
   const [busy, setBusy] = useState(false);
@@ -21,10 +21,10 @@ export function MilestoneModal({ open, onClose, projectId, milestone, onSaved }:
   useEffect(() => {
     if (!open) return;
     if (milestone) {
-      setF({ title: milestone.title, description: milestone.description || '', severity: milestone.severity || 'major', ownerId: idOf(milestone.ownerId), approverId: idOf(milestone.approverId),
+      setF({ title: milestone.title, description: milestone.description || '', severity: milestone.severity || 'major', ownerId: idOf(milestone.ownerId), coOwnerIds: (milestone.coOwnerIds || []).map(idOf), approverId: idOf(milestone.approverId),
         startDate: toInputDate(milestone.startDate), endDate: toInputDate(milestone.endDate || milestone.dueDate), requireEvidence: !!milestone.requireEvidence, status: ['awaiting_approval', 'completed'].includes(milestone.status) ? milestone.status : milestone.status === 'overdue' ? 'in_progress' : milestone.status });
       setCrit((milestone.acceptanceCriteria || []).map((c: any) => c.text));
-    } else { setF({ title: '', description: '', severity: 'major', ownerId: '', approverId: '', startDate: toInputDate(new Date()), endDate: '', requireEvidence: true, status: 'pending' }); setCrit([]); }
+    } else { setF({ title: '', description: '', severity: 'major', ownerId: '', coOwnerIds: [], approverId: '', startDate: toInputDate(new Date()), endDate: '', requireEvidence: true, status: 'pending' }); setCrit([]); }
     setNewCrit('');
   }, [open, milestone]);
 
@@ -35,7 +35,7 @@ export function MilestoneModal({ open, onClose, projectId, milestone, onSaved }:
   async function save() {
     setBusy(true);
     try {
-      const body: any = { title: f.title.trim(), description: f.description || undefined, severity: f.severity, ownerId: f.ownerId || undefined, approverId: f.approverId || undefined,
+      const body: any = { title: f.title.trim(), description: f.description || undefined, severity: f.severity, ownerId: f.ownerId || undefined, coOwnerIds: (f.coOwnerIds || []).filter((x: string) => x !== f.ownerId), approverId: f.approverId || undefined,
         startDate: f.startDate || undefined, endDate: f.endDate || undefined, requireEvidence: f.requireEvidence, acceptanceCriteria: crit.map((text) => ({ text })) };
       if (editing && !locked) body.status = f.status;
       if (editing) await api.patch(`/projects/${projectId}/milestones/${milestone._id}`, body); else await api.post(`/projects/${projectId}/milestones`, body);
@@ -54,6 +54,7 @@ export function MilestoneModal({ open, onClose, projectId, milestone, onSaved }:
         <div className="field"><label>Start date</label><input className="input" type="date" value={f.startDate || ''} onChange={(e) => set('startDate', e.target.value)} /></div>
         <div className="field"><label>End date</label><input className="input" type="date" min={f.startDate || undefined} value={f.endDate || ''} onChange={(e) => set('endDate', e.target.value)} />{dateBad && <small style={{ color: '#e5484d' }}>End date is before the start date.</small>}</div>
         <div className="field full"><label>Owner</label><PeoplePicker single value={f.ownerId ? [f.ownerId] : []} onChange={(ids) => set('ownerId', ids[0] || '')} /></div>
+        <div className="field full"><label>More owners <span className="text-muted" style={{ fontWeight: 400 }}>(optional — everyone listed works on this milestone and is told about it)</span></label><PeoplePicker value={f.coOwnerIds || []} exclude={f.ownerId ? [f.ownerId] : []} onChange={(ids) => set('coOwnerIds', ids)} placeholder="Add another owner…" /></div>
         <div className="field full"><label>Approver (defaults to the project manager)</label><PeoplePicker single value={f.approverId ? [f.approverId] : []} onChange={(ids) => set('approverId', ids[0] || '')} /></div>
         <div className="field full">
           <label>Acceptance criteria</label>

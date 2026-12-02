@@ -5,6 +5,7 @@ import { useToast } from '@/context/ToastContext';
 import { fdatetime, label } from '@/lib/format';
 import { FileUpload } from './FileUpload';
 import './work.css';
+import { LinkifiedText } from '@/components/ui/SmartLink';
 
 export interface FeedItem { _id: string; body: string; kind?: string; createdAt?: string; at?: string; authorId?: { name?: string } | string; requestedFromId?: { name?: string } | string; attachments?: Array<{ name: string; url: string }> }
 
@@ -68,7 +69,7 @@ export function UpdatesFeed({ baseUrl, items, canUpdate, canComment = true, onCh
                 {c.kind === 'update_request' && nameOf(c.requestedFromId) && <span>→ {nameOf(c.requestedFromId)}</span>}
                 <span>{fdatetime(c.createdAt || c.at)}</span>
               </div>
-              <div className="feed-body">{c.body}</div>
+              <div className="feed-body"><LinkifiedText text={c.body} /></div>
               {c.attachments && c.attachments.length > 0 && (
                 <div className="row-gap" style={{ marginTop: 8 }}>
                   {c.attachments.map((a) => <AttachmentChip key={a.url} a={a} />)}

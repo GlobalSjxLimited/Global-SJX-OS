@@ -64,9 +64,9 @@ export async function loadEntity(actor: Actor, type: string, id: string, scopeId
     if (!p) throw ApiError.notFound('Not found');
     const member = [oid(p.projectManagerId), ...(p.team || []).map(oid)].includes(actor.id);
     if (!member && !isLeader({ id: actor.id, role: actor.role, organizationId: org })) throw ApiError.notFound('Not found');
-    let title = p.name; const aud = [oid(p.projectManagerId), ...(p.team || []).map(oid)];
-    if (type === 'milestone') { const m = p.milestones.id(id); if (!m) throw ApiError.notFound('Not found'); title = `${p.name} · ${m.title}`; aud.push(oid(m.ownerId), oid(m.approverId)); }
-    return { ...base, scopeId: pid, title, link: meta.link(id, pid), canManage: oid(p.projectManagerId) === actor.id || isLeader({ id: actor.id, role: actor.role, organizationId: org }), canView: true, audience: uniq(aud), doc: p };
+    let title = p.name; const aud = [oid(p.projectManagerId), ...(p.coManagerIds || []).map(oid), ...(p.team || []).map(oid)];
+    if (type === 'milestone') { const m = p.milestones.id(id); if (!m) throw ApiError.notFound('Not found'); title = `${p.name} · ${m.title}`; aud.push(oid(m.ownerId), ...(m.coOwnerIds || []).map(oid), oid(m.approverId)); }
+    return { ...base, scopeId: pid, title, link: meta.link(id, pid), canManage: oid(p.projectManagerId) === actor.id || (p.coManagerIds || []).some((x: any) => oid(x) === actor.id) || isLeader({ id: actor.id, role: actor.role, organizationId: org }), canView: true, audience: uniq(aud), doc: p };
   }
   if (!has(meta.module)) throw ApiError.forbidden('Your role does not include access to this area.');
   const Model = mongoose.models[meta.model!];

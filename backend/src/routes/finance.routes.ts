@@ -23,6 +23,7 @@ import { amountInWords } from '../utils/words';
 import { toCsv } from '../utils/csv';
 import { excludeDeleted } from '../utils/softDeletePlugin';
 import { env } from '../config/env';
+import { postInvoice, postInvoicePayment, reverseBySource, safely } from '../services/ledger.service';
 
 const num = (v: any, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const oid = (s: string) => new mongoose.Types.ObjectId(s);
@@ -313,7 +314,7 @@ function buildInvoiceInput(b: any) {
   };
 }
 
-async function fxFor(orgId: string, currency: string, manual?: { rate: number; reason: string; date?: Date }) {
+export async function fxFor(orgId: string, currency: string, manual?: { rate: number; reason: string; date?: Date }) {
   if (currency === 'NGN') return { exchangeRate: 1, rateDate: undefined as Date | undefined, rateSource: 'database' as const, rateOverrideReason: undefined as string | undefined };
   if (manual) {
     if (!manual.reason) throw ApiError.badRequest('Give a reason for using a manual exchange rate (it is recorded in the audit log).');
@@ -324,7 +325,7 @@ async function fxFor(orgId: string, currency: string, manual?: { rate: number; r
   return { exchangeRate: r.rate, rateDate: r.rateDate, rateSource: 'database' as const, rateOverrideReason: undefined as string | undefined };
 }
 
-async function activeBank(orgId: string, id: string) {
+export async function activeBank(orgId: string, id: string) {
   const bank = await BankAccount.findOne(excludeDeleted({ _id: id, organizationId: orgId }));
   if (!bank) throw ApiError.badRequest('Bank account not found.');
   if (bank.status !== 'active') throw ApiError.badRequest('Only approved, active bank accounts can be used on invoices.');
@@ -347,16 +348,22 @@ invoicesRouter.get('/', asyncHandler(async (req, res) => {
   res.json({ success: true, data: items, summary: agg[0] || { billed: 0, outstanding: 0, n: 0 }, pagination: { page: p, limit: l, total, pages: Math.ceil(total / l) } });
 }));
 
-invoicesRouter.post('/', asyncHandler(async (req, res) => {
-  const input = buildInvoiceInput(req.body || {});
-  await activeBank(req.user!.organizationId, input.bankAccountId);
-  if (!(await Client.findOne(excludeDeleted({ _id: input.clientId, organizationId: req.user!.organizationId })))) throw ApiError.badRequest('Client not found.');
+/** Creates a draft invoice from request-shaped data. Used by the invoice screen, recurring invoices and estimate / sales-order conversion. */
+export async function createDraftInvoice(orgId: string, user: { id: string; name: string }, body: any, extra: Record<string, any> = {}) {
+  const input = buildInvoiceInput(body || {});
+  await activeBank(orgId, input.bankAccountId);
+  if (!(await Client.findOne(excludeDeleted({ _id: input.clientId, organizationId: orgId })))) throw ApiError.badRequest('Client not found.');
   const { manualRate, ...rest } = input as any;
-  const fx = await fxFor(req.user!.organizationId, input.currency, manualRate);
-  const inv: any = new Invoice({ ...rest, ...fx, organizationId: req.user!.organizationId, invoiceNo: await nextNumber(req.user!.organizationId, 'INV', { yearly: true, pad: 4 }), createdById: req.user!.id, status: 'draft', payments: [] });
+  const fx = await fxFor(orgId, input.currency, manualRate);
+  const inv: any = new Invoice({ ...rest, ...fx, ...extra, organizationId: orgId, invoiceNo: await nextNumber(orgId, 'INV', { yearly: true, pad: 4 }), createdById: user.id, status: 'draft', payments: [] });
   computeInvoice(inv);
-  inv.history.push({ byId: req.user!.id, byName: req.user!.name, action: 'created' });
+  inv.history.push({ byId: user.id, byName: user.name, action: 'created', note: extra.recurringId ? 'raised automatically from a recurring invoice' : extra.sourceDocId ? 'created from a sales document' : undefined });
   await inv.save();
+  return inv;
+}
+
+invoicesRouter.post('/', asyncHandler(async (req, res) => {
+  const inv: any = await createDraftInvoice(req.user!.organizationId, { id: req.user!.id, name: req.user!.name }, req.body);
   await audit(req, 'invoice.created', 'Invoice', String(inv._id), { module: 'invoices', summary: `${inv.invoiceNo} · ${inv.total} ${inv.currency}${inv.rateSource === 'manual' ? ` · MANUAL RATE ${inv.exchangeRate} (${inv.rateOverrideReason})` : ''}`, severity: inv.rateSource === 'manual' ? 'medium' : undefined });
   res.status(201).json({ success: true, data: inv });
 }));
@@ -412,6 +419,7 @@ invoicesRouter.post('/:id/approve', asyncHandler(async (req, res) => {
   inv.status = 'approved'; inv.approvedById = req.user!.id; inv.approvedAt = new Date();
   inv.history.push({ byId: req.user!.id, byName: req.user!.name, action: 'approved' });
   await inv.save();
+  await safely('post invoice', () => postInvoice(inv, req.user!.id));
   await audit(req, 'invoice.approved', 'Invoice', String(inv._id), { module: 'invoices', severity: 'medium', summary: inv.invoiceNo });
   await mailStaff([String(inv.createdById)], invoiceStatusMail(inv, 'approved', { byName: req.user!.name }));
   await notify({ organizationId: req.user!.organizationId, userIds: [String(inv.createdById)], title: `Invoice ${inv.invoiceNo} approved`, body: 'You can now send it to the client.', link: `/invoices?invoice=${inv._id}`, type: 'finance' });
@@ -490,6 +498,7 @@ invoicesRouter.post('/:id/payments', asyncHandler(async (req, res) => {
   const client: any = await Client.findById(inv.clientId).select('name');
   if (wht > 0) await recordTax(req.user!.organizationId, { nature: 'wht_credit', kind: 'WHT', sourceType: 'invoice', sourceId: inv._id, sourceRef: inv.invoiceNo, partyName: client?.name, transDate: paidOn, baseAmount: round2((inv.subtotal * (wht / (inv.whtAmount || wht)))) * rate, rate: inv.whtRate || 0, amount: round2(wht * rate) });
   if (inv.vatAmount > 0 && inv.status === 'paid') await recordTax(req.user!.organizationId, { nature: 'output_vat', kind: 'VAT', sourceType: 'invoice', sourceId: inv._id, sourceRef: inv.invoiceNo, partyName: client?.name, transDate: paidOn, baseAmount: round2(inv.subtotal * rate), rate: inv.vatRate, amount: round2(inv.vatAmount * rate) });
+  { const pay: any = inv.payments[inv.payments.length - 1]; await safely('post invoice (if missing)', () => postInvoice(inv, req.user!.id)); await safely('post payment', () => postInvoicePayment(inv, pay, req.user!.id)); }
   await audit(req, 'invoice.payment_recorded', 'Invoice', String(inv._id), { module: 'invoices', severity: 'medium', summary: `${inv.invoiceNo}: ${amount} received${wht ? `, WHT ${wht}` : ''}` });
   if (req.body.notifyClient !== false) { const to = clientEmails(client); if (to.length) { const m = paymentAckMail(inv, client, { amount, whtDeducted: wht, paidOn, reference: req.body.reference }); await sendMail({ to, subject: m.subject, html: m.html }).catch(() => undefined); } }
   res.json({ success: true, data: inv });
@@ -528,6 +537,7 @@ invoicesRouter.post('/:id/void', asyncHandler(async (req, res) => {
   inv.history.push({ byId: req.user!.id, byName: req.user!.name, action: 'void', note: inv.voidReason });
   await inv.save();
   await TaxRecord.updateMany({ organizationId: req.user!.organizationId, sourceId: inv._id, status: 'unpaid' }, { status: 'void' });
+  await safely('reverse invoice', () => reverseBySource(req.user!.organizationId, `invoice:${inv._id}`, req.user!.id));
   await audit(req, 'invoice.voided', 'Invoice', String(inv._id), { module: 'invoices', severity: 'high', summary: `${inv.invoiceNo}: ${inv.voidReason}` });
   res.json({ success: true, data: inv });
 }));
