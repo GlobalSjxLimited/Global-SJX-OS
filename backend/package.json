@@ -14,7 +14,8 @@
     "test": "jest --runInBand",
     "bootstrap": "ts-node --transpile-only scripts/bootstrap-production.ts",
     "import:folder": "ts-node --transpile-only scripts/import-isms-folder.ts",
-    "mail:test": "ts-node --transpile-only scripts/test-email.ts"
+    "mail:test": "ts-node --transpile-only scripts/test-email.ts",
+    "repair:links": "ts-node --transpile-only scripts/repair-links.ts"
   },
   "dependencies": {
     "archiver": "^7.0.1",

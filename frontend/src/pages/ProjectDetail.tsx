@@ -280,7 +280,7 @@ export function ProjectDetail() {
 
         {tab === 'documents' && (<div>
           <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Links ({(project.links || []).length})</h3>
-          <div className="card" style={{ marginBottom: 18 }}><LinksPanel items={project.links || []} canAdd={!!user} canRemove={!!permissions?.edit} addUrl={`/projects/${id}/links`} removeUrl={(lid) => `/projects/${id}/links/${lid}`} onChanged={reload} /></div>
+          <div className="card" style={{ marginBottom: 18 }}><LinksPanel track={{ scope: 'project', id: String(id) }} items={project.links || []} canAdd={!!user} canRemove={!!permissions?.edit} addUrl={`/projects/${id}/links`} removeUrl={(lid) => `/projects/${id}/links/${lid}`} onChanged={reload} /></div>
           <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Files</h3>
           <div className="flex-between" style={{ marginBottom: 12 }}><span /><button className="btn btn-primary btn-sm" onClick={() => setDocs(true)}><Plus size={14} /> Upload documents</button></div>
           {documents.length === 0 ? <Empty title="No documents linked to this project" /> : <div className="stack">{documents.map((d: any) => (<div key={d._id} className="card flex-between"><span>{d.title}</span><Badge tone="neutral">{d.category}</Badge></div>))}</div>}</div>)}

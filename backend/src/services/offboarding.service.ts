@@ -101,8 +101,8 @@ export async function buildChecklist(organizationId: string, userId: string, exi
   for (const t of tasks) push({ kind: 'task', refId: t._id, label: `${t.parentTaskId ? 'Subtask' : 'Task'}: ${t.title}`, detail: `${label(t.status)}${t.endDate || t.dueDate ? ` · due ${fmtDate(t.endDate || t.dueDate)}` : ''}`, medium: 'na' });
   const approvals: any[] = await Task.find(excludeDeleted({ organizationId, $or: [{ approverId: userId }, { reviewerId: userId }], status: OPEN_FILTER })).select('title status').limit(200).lean();
   for (const t of approvals) push({ kind: 'approval', refId: t._id, label: `Approver on: ${t.title}`, detail: `${label(t.status)} — someone else must sign this off`, medium: 'na' });
-  const projects: any[] = await Project.find(excludeDeleted({ organizationId, projectManagerId: userId, status: { $nin: ['completed', 'cancelled'] } })).select('name status').lean();
-  for (const p of projects) push({ kind: 'project', refId: p._id, label: `Project manager of: ${p.name}`, detail: label(p.status), medium: 'na' });
+  const projects: any[] = await Project.find(excludeDeleted({ organizationId, $or: [{ projectManagerId: userId }, { coManagerIds: userId }], status: { $nin: ['completed', 'cancelled'] } })).select('name status projectManagerId').lean();
+  for (const p of projects) push({ kind: 'project', refId: p._id, label: `${String(p.projectManagerId) === String(userId) ? 'Project manager' : 'Co-owner'} of: ${p.name}`, detail: label(p.status), medium: 'na' });
   const goals: any[] = await Goal.find(excludeDeleted({ organizationId, ownerId: userId, status: { $ne: 'completed' } })).select('title quarter').lean();
   for (const g of goals) push({ kind: 'goal', refId: g._id, label: `Goal: ${g.title}`, detail: g.quarter, medium: 'na' });
   const risks: any[] = await Risk.find(excludeDeleted({ organizationId, ownerId: userId, status: { $ne: 'closed' } })).select('title kind severity').lean();
@@ -243,7 +243,12 @@ export async function applyTransfer(c: any, item: any, to: any, by: By, note?: s
     if (t) { t.approverId = to._id; t.comments.push({ authorId: by.id, body: `${c.reference}: approver changed from ${c.employeeName} to ${to.name}`, kind: 'update' }); await t.save(); }
   } else if (item.kind === 'project') {
     const p: any = await Project.findOne({ _id: item.refId, organizationId: org });
-    if (p) { p.projectManagerId = to._id; if (!(p.team || []).some((m: any) => oid(m) === oid(to._id))) p.team.push(to._id); await p.save(); }
+    if (p) {
+      if (oid(p.projectManagerId) === oid(c.employeeId)) { p.projectManagerId = to._id; p.coManagerIds = (p.coManagerIds || []).filter((x: any) => oid(x) !== oid(to._id)); }
+      else { p.coManagerIds = (p.coManagerIds || []).filter((x: any) => oid(x) !== oid(c.employeeId) && oid(x) !== oid(to._id)); if (oid(p.projectManagerId) !== oid(to._id)) p.coManagerIds.push(to._id); }
+      if (!(p.team || []).some((m: any) => oid(m) === oid(to._id))) p.team.push(to._id);
+      await p.save();
+    }
   } else if (item.kind === 'goal') {
     await Goal.updateOne({ _id: item.refId, organizationId: org }, { ownerId: to._id });
   } else if (item.kind === 'risk') {

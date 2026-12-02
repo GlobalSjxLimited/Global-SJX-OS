@@ -100,7 +100,7 @@ export const createFromProject = asyncHandler(async (req: Request, res: Response
   const project: any = await Project.findOne(excludeDeleted({ _id: req.params.id, organizationId: orgId }));
   if (!project) throw ApiError.notFound('Project not found');
   const me = req.user!.id;
-  const member = [oid(project.projectManagerId), ...(project.team || []).map(oid)].includes(me) || ['sales', 'coo', 'ceo', 'super_admin'].includes(req.user!.role);
+  const member = [oid(project.projectManagerId), ...((project as any).coManagerIds || []).map(oid), ...(project.team || []).map(oid)].includes(me) || ['sales', 'coo', 'ceo', 'super_admin'].includes(req.user!.role);
   if (!member) throw ApiError.forbidden('Only the project team or sales can raise an opportunity from this project');
   const client: any = project.clientId ? await Client.findOne(excludeDeleted({ _id: project.clientId, organizationId: orgId })) : null;
   let sp: string | undefined = client?.accountOwnerId ? oid(client.accountOwnerId) : ['sales', 'coo', 'ceo', 'super_admin'].includes(req.user!.role) ? me : undefined;

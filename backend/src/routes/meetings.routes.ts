@@ -87,7 +87,7 @@ async function resolveContext(req: any, d: { taskId?: string; milestoneId?: stri
     clientId = clientId || (task.clientId ? String(task.clientId) : undefined);
   }
   if (projectId) {
-    const p = await Project.findOne(excludeDeleted({ _id: projectId, organizationId: orgId })).select('milestones team projectManagerId clientId');
+    const p = await Project.findOne(excludeDeleted({ _id: projectId, organizationId: orgId })).select('milestones team projectManagerId coManagerIds clientId');
     if (!p) throw ApiError.badRequest('Project not found');
     if (milestoneId) {
       const ms: any = p.milestones.id(milestoneId);
@@ -142,7 +142,7 @@ router.post('/', asyncHandler(async (req, res) => {
 
   // Who is invited: picked people, the project team, roles, departments, groups.
   const resolved = new Set<string>(d.participants);
-  if (d.inviteProjectTeam && ctx.project) { ctx.project.team.forEach((u: any) => resolved.add(String(u))); resolved.add(String(ctx.project.projectManagerId)); }
+  if (d.inviteProjectTeam && ctx.project) { ctx.project.team.forEach((u: any) => resolved.add(String(u))); resolved.add(String(ctx.project.projectManagerId)); (ctx.project.coManagerIds || []).forEach((u: any) => resolved.add(String(u))); }
   if (d.inviteRoles.length || d.inviteDepartments.length) {
     const or: Record<string, unknown>[] = [];
     if (d.inviteRoles.length) or.push({ role: { $in: d.inviteRoles } });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Bell, BellOff, CalendarPlus, Lock, MessageCircleQuestion, Plus, Repeat, Send, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bell, BellOff, CalendarPlus, Copy, Lock, MessageCircleQuestion, Plus, Repeat, Send, ShieldAlert, X } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/useApi';
 import { useToast } from '@/context/ToastContext';
@@ -92,6 +92,7 @@ export function TaskDetail() {
           {p.view && !['complete', 'closed', 'cancelled', 'abandoned'].includes(t.status) && <button className="btn btn-ghost btn-sm" onClick={() => actions.openAsk(t)}><MessageCircleQuestion size={14} /> Ask for update</button>}
           {p.share && !t.confidential && <button className="btn btn-ghost btn-sm" onClick={() => actions.openShare(t)}><Send size={14} /> Send</button>}
           <CopyLinkButton />
+          <button className="btn btn-ghost btn-sm" onClick={() => actions.openCreate({ copyOf: t, projectId: idOf(t.projectId), milestoneId: idOf(t.milestoneId), parentTaskId: t.parentTaskId ? idOf(t.parentTaskId) : undefined })} title="Create a new task pre-filled from this one"><Copy size={14} /> Duplicate</button>
           <button className="btn btn-ghost btn-sm" onClick={() => setMeet(true)}><CalendarPlus size={14} /> Meeting</button>
           <button className="btn btn-ghost btn-sm" onClick={() => setRisk(true)}><ShieldAlert size={14} /> Raise risk</button>
           <RowActions permissions={p} onEdit={() => actions.openEdit(t)} onDelete={async () => { if (await actions.remove(t)) nav('/tasks'); }} />
@@ -225,7 +226,7 @@ export function TaskDetail() {
           </Section>
 
           <Section title={`Links (${(t.documents || []).filter((d: any) => d.kind === 'link').length})`}>
-            <LinksPanel items={(t.documents || []).filter((d: any) => d.kind === 'link')} canAdd={!!(p.edit || p.manage)} canRemove={!!(p.edit || p.manage)} addUrl={`${base}/documents`} removeUrl={(id) => `${base}/documents/${id}`} onChanged={reload} />
+            <LinksPanel track={{ scope: 'task', id: String(t._id) }} items={(t.documents || []).filter((d: any) => d.kind === 'link')} canAdd={!!(p.edit || p.manage)} canRemove={!!(p.edit || p.manage)} addUrl={`${base}/documents`} removeUrl={(id) => `${base}/documents/${id}`} onChanged={reload} />
           </Section>
 
           <Section title={`Documents (${(t.documents || []).filter((d: any) => d.kind !== 'link').length})`}>

@@ -15,6 +15,8 @@ export const documentSchema = new Schema(
     note: { type: String },
     uploadedById: { type: Schema.Types.ObjectId, ref: 'User' },
     uploadedAt: { type: Date, default: Date.now },
+    opens: { type: Number, default: 0 },
+    lastOpenedAt: { type: Date },
   },
   { _id: true }
 );

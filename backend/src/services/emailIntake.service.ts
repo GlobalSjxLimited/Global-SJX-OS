@@ -167,8 +167,14 @@ export async function processInboundEmail(orgId: string, raw: InboundEmail, opts
   const due = new Date(Date.now() + (rule.dueInDays ?? 7) * 86400000);
   const client: any = sender.client;
 
+  // When the rule falls back to a project, its co-owners share the task with the project manager.
+  let coOwnerIds: string[] = [];
+  if (rule.defaultProjectId && !rule.defaultAssigneeId) {
+    const pr: any = await Project.findOne(excludeDeleted({ _id: rule.defaultProjectId, organizationId: orgId })).select('coManagerIds');
+    coOwnerIds = (pr?.coManagerIds || []).map(String).filter((x: string) => x !== String(owner));
+  }
   const task = await Task.create({
-    organizationId: orgId, title,
+    organizationId: orgId, title, coOwnerIds,
     description: `${bodyToHtml(bodyText) || '<p>(no message body)</p>'}<p><em>Created automatically from an e-mail from ${esc(raw.fromName ? `${raw.fromName} <${from}>` : from)}.</em></p>`,
     ownerId: owner, creatorId: sender.user?._id || rule.createdById || owner,
     priority: rule.defaultPriority, severity: rule.defaultSeverity, status: 'open',
@@ -182,7 +188,7 @@ export async function processInboundEmail(orgId: string, raw: InboundEmail, opts
   await EmailIntakeRule.updateOne({ _id: rule._id }, { $inc: { matchedCount: 1 } });
   await log('task_created', { ruleId: rule._id, matchedKeywords: hit.keywords, matchedOrganisation: hit.organisation, taskId: task._id });
 
-  const people = Array.from(new Set([owner, ...(rule.notifyUserIds || []).map(String)]));
+  const people = Array.from(new Set([owner, ...coOwnerIds, ...(rule.notifyUserIds || []).map(String)]));
   await notifyWork({
     organizationId: orgId, userIds: people, title: `New task from e-mail: ${title}`, summary: `An e-mail from ${raw.fromName || from} matched the rule "${rule.name}" and became a task.`,
     rows: [['Task', title], ['From', from], ['Matched keywords', hit.keywords.join(', ')], ['Organisation', hit.organisation || client?.name], ['Due', due.toLocaleDateString('en-GB')]], link: `/tasks/${task._id}`, cta: 'Open task', type: 'task',

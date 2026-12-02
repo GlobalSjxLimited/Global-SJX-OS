@@ -20,6 +20,7 @@ import { PeoplePicker } from '@/components/work/PeoplePicker';
 import { EvidencePanel } from '@/components/work/EvidencePanel';
 import { quarterOptions } from '@/lib/quarter';
 import { ExportButton } from '@/components/ui/ExportButton';
+import { SavedViews } from '@/components/ui/SavedViews';
 
 const idOf = (v: any) => (v && typeof v === 'object' ? String(v._id || '') : v ? String(v) : '');
 const nm = (v: any) => (v && typeof v === 'object' ? v.name || v.title : undefined);
@@ -33,7 +34,7 @@ function GoalForm({ open, goal, onClose, onSaved }: { open: boolean; goal: any |
   const { showError, showSuccess } = useToast();
   const editing = !!goal;
   const [raw, setF] = useState<any>({});
-  const f = useMemo(() => ({ title: '', level: 'employee', department: '', ownerId: '', parentGoalId: '', quarter: '', startDate: '', endDate: '', description: '', ...raw }), [raw]);
+  const f = useMemo(() => ({ title: '', level: 'employee', department: '', ownerId: '', coOwnerIds: [] as string[], parentGoalId: '', quarter: '', startDate: '', endDate: '', description: '', ...raw }), [raw]);
   const [krs, setKrs] = useState<any[]>([]);
   const [parents, setParents] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
@@ -41,9 +42,9 @@ function GoalForm({ open, goal, onClose, onSaved }: { open: boolean; goal: any |
     if (!open) return;
     api.get('/goals', { params: { limit: 100 } }).then((r) => setParents(r.data.data)).catch(() => undefined);
     if (goal) {
-      setF({ title: goal.title, level: goal.level, department: goal.department || '', ownerId: idOf(goal.ownerId), parentGoalId: idOf(goal.parentGoalId), quarter: goal.quarter || '', startDate: toInputDate(goal.startDate), endDate: toInputDate(goal.endDate), description: goal.description || '' });
+      setF({ title: goal.title, level: goal.level, department: goal.department || '', ownerId: idOf(goal.ownerId), coOwnerIds: (goal.coOwnerIds || []).map(idOf).filter(Boolean), parentGoalId: idOf(goal.parentGoalId), quarter: goal.quarter || '', startDate: toInputDate(goal.startDate), endDate: toInputDate(goal.endDate), description: goal.description || '' });
       setKrs((goal.keyResults || []).map((k: any) => ({ _id: k._id, description: k.description, targetValue: k.targetValue, currentValue: k.currentValue, unit: k.unit })));
-    } else { setF({ title: '', level: 'employee', department: '', ownerId: user?.id || '', parentGoalId: '', quarter: quarterOf(), startDate: '', endDate: '', description: '' }); setKrs([]); }
+    } else { setF({ title: '', level: 'employee', department: '', ownerId: user?.id || '', coOwnerIds: [], parentGoalId: '', quarter: quarterOf(), startDate: '', endDate: '', description: '' }); setKrs([]); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, goal]);
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
@@ -51,7 +52,7 @@ function GoalForm({ open, goal, onClose, onSaved }: { open: boolean; goal: any |
   async function save() {
     setBusy(true);
     try {
-      const body: any = { title: f.title.trim(), level: f.level, department: f.department || undefined, ownerId: f.ownerId || undefined, parentGoalId: f.parentGoalId || undefined, quarter: f.quarter || undefined, startDate: f.startDate || undefined, endDate: f.endDate || undefined, description: f.description || undefined,
+      const body: any = { title: f.title.trim(), level: f.level, department: f.department || undefined, ownerId: f.ownerId || undefined, coOwnerIds: (f.coOwnerIds || []).filter((x: string) => x !== f.ownerId), parentGoalId: f.parentGoalId || undefined, quarter: f.quarter || undefined, startDate: f.startDate || undefined, endDate: f.endDate || undefined, description: f.description || undefined,
         keyResults: krs.filter((k) => k.description.trim()).map((k) => ({ _id: k._id, description: k.description.trim(), targetValue: Number(k.targetValue) || 100, unit: k.unit || '%' })) };
       if (editing) await api.patch(`/goals/${goal._id}`, body); else await api.post('/goals', body);
       showSuccess(editing ? 'Goal updated.' : 'Goal created.'); onClose(); onSaved();
@@ -66,7 +67,8 @@ function GoalForm({ open, goal, onClose, onSaved }: { open: boolean; goal: any |
         <div className="field"><label>Start date</label><input className="input" type="date" value={f.startDate || ''} onChange={(e) => set('startDate', e.target.value)} /></div>
         <div className="field"><label>End date</label><input className="input" type="date" min={f.startDate || undefined} value={f.endDate || ''} onChange={(e) => set('endDate', e.target.value)} />{dateBad && <small style={{ color: '#e5484d' }}>End date is before the start date.</small>}</div>
         <div className="field full"><label>Parent goal (what this contributes to)</label><select className="input" value={f.parentGoalId || ''} onChange={(e) => set('parentGoalId', e.target.value)}><option value="">None</option>{parents.filter((p) => p._id !== goal?._id).map((p) => <option key={p._id} value={p._id}>{p.title}</option>)}</select></div>
-        <div className="field full"><label>Owner — the only person who can update progress</label><PeoplePicker single value={f.ownerId ? [f.ownerId] : []} onChange={(ids) => set('ownerId', ids[0] || '')} /></div>
+        <div className="field full"><label>Owner — updates progress</label><PeoplePicker single value={f.ownerId ? [f.ownerId] : []} onChange={(ids) => set('ownerId', ids[0] || '')} /></div>
+        <div className="field full"><label>More owners <span className="text-muted" style={{ fontWeight: 400 }}>(optional — they can update progress too)</span></label><PeoplePicker value={(f.coOwnerIds || []).filter((x: string) => x !== f.ownerId)} onChange={(ids) => set('coOwnerIds', ids)} /></div>
         <div className="field full"><label>Description</label><RichTextEditor value={f.description || ''} onChange={(h) => set('description', h)} minHeight={90} compact /></div>
         <div className="field full">
           <label>Key results (measurable)</label>
@@ -125,7 +127,7 @@ function GoalDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
       {loading && !g ? <Loading /> : error ? <ErrorNote message={error} /> : g && (
         <div className="stack">
           <div className="row-gap"><Badge tone="neutral">{label(g.level)}</Badge>{g.quarter && <Badge tone="accent">{g.quarter}</Badge>}<Badge tone={statusTone(g.status)}>{label(g.status)}</Badge>{g.verifiedAt && <Badge tone="success"><Award size={11} /> Verified</Badge>}
-            <span className="text-muted" style={{ fontSize: 13 }}>Owner {nm(g.ownerId) || '—'} · {fdate(g.startDate)} → {fdate(g.endDate)}</span></div>
+            <span className="text-muted" style={{ fontSize: 13 }}>Owner {[nm(g.ownerId), ...(g.coOwnerIds || []).map(nm)].filter(Boolean).join(', ') || '—'} · {fdate(g.startDate)} → {fdate(g.endDate)}</span></div>
           {g.description && <RichTextRenderer content={g.description} />}
           <div><div className="flex-between" style={{ fontSize: 13, marginBottom: 4 }}><span>Progress</span><strong>{g.progressPercent || 0}%</strong></div><Bar pct={g.progressPercent || 0} /></div>
 
@@ -147,7 +149,7 @@ function GoalDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
                 <button className="btn btn-ghost btn-sm" disabled={busy || !(g.evidence || []).length} onClick={() => setCompleting(true)} title={!(g.evidence || []).length ? 'Attach evidence first' : undefined}><CheckCircle2 size={14} /> Mark as achieved</button>
                 {!(g.evidence || []).length && <span className="text-muted" style={{ fontSize: 12.5 }}>Attach evidence below before marking the goal achieved.</span>}</div>
             </div>
-          ) : !completed && <div className="callout">Only the goal owner ({nm(g.ownerId)}) can update progress.</div>}
+          ) : !completed && <div className="callout">Only the goal owner{(g.coOwnerIds || []).length ? 's' : ''} ({[nm(g.ownerId), ...(g.coOwnerIds || []).map(nm)].filter(Boolean).join(', ')}) can update progress.</div>}
 
           <div className="card"><h3 style={{ fontSize: 15, marginBottom: 10 }}>Evidence of achievement ({(g.evidence || []).length})</h3>
             <EvidencePanel baseUrl={`/goals/${id}`} items={g.evidence || []} canAdd={!!p.updateProgress} canRemove={!!p.updateProgress} locked={!!g.verifiedAt} onChanged={done} hint="Attach proof — reports, screenshots, sign-offs — that the goal was achieved." /></div>
@@ -182,7 +184,7 @@ export function Goals() {
   const [form, setForm] = useState<null | { goal: any | null }>(null);
   const [open, setOpen] = useState<string | null>(null);
   const { user } = useAuth();
-  const params = useMemo(() => ({ page, limit: 24, ...(quarter ? { quarter } : {}), ...(level ? { level } : {}), ...(status ? { status } : {}), ...(tab === 'mine' ? { ownerId: user?.id } : {}) }), [page, quarter, level, status, tab, user?.id]);
+  const params = useMemo(() => ({ page, limit: 24, ...(quarter ? { quarter } : {}), ...(level ? { level } : {}), ...(status ? { status } : {}), ...(tab === 'mine' ? { scope: 'mine' } : {}) }), [page, quarter, level, status, tab, user?.id]);
   const { data, extra, loading, error, reload } = useApi<any[]>('/goals', params);
   useQuickCreate(() => setForm({ goal: null }));
   const pg = extra?.pagination;
@@ -196,7 +198,10 @@ export function Goals() {
     <div>
       <PageHead title="Goals & OKRs" subtitle="Quarterly goals that cascade from the company to each person. Only the owner moves a goal’s progress, and achieving it needs evidence." actions={<><ExportButton endpoint="/goals" params={params} filename="goals" columns={[{ label: 'Goal', value: (r) => r.title }, { label: 'Level', value: (r) => r.level }, { label: 'Quarter', value: (r) => r.quarter }, { label: 'Status', value: (r) => r.status }, { label: 'Owner', value: (r) => r.ownerId?.name }, { label: 'Progress %', value: (r) => r.progressPercent }]} /><button className="btn btn-primary" onClick={() => setForm({ goal: null })}><Plus size={16} /> New goal</button></>} />
       <Tabs value={tab} onChange={(k) => { setTab(k as any); setPage(1); }} tabs={[{ key: 'all', label: 'All goals' }, { key: 'mine', label: 'My goals' }]} />
-      <div className="filter-bar" style={{ marginTop: 16 }}>
+      <div style={{ marginTop: 16 }}>
+        <SavedViews page="goals" current={{ quarter, level, status, tab: tab === 'mine' ? 'mine' : '' }} onApply={(v) => { setQuarter(v.quarter || ''); setLevel(v.level || ''); setStatus(v.status || ''); setTab(v.tab === 'mine' ? 'mine' : 'all'); setPage(1); }} />
+      </div>
+      <div className="filter-bar">
         <QuarterFilter value={quarter} onChange={(v) => { setQuarter(v); setPage(1); }} />
         <select className="input" value={level} onChange={(e) => { setLevel(e.target.value); setPage(1); }}><option value="">Any level</option>{LEVELS.map((l) => <option key={l} value={l}>{label(l)}</option>)}</select>
         <select className="input" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}><option value="">Any status</option>{['not_started', 'on_track', 'at_risk', 'completed'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
@@ -209,7 +214,7 @@ export function Goals() {
               <div className="flex-between" style={{ marginBottom: 10 }}><div className="row-gap"><Badge tone="neutral">{label(g.level)}</Badge>{g.quarter && <Badge tone="accent">{g.quarter}</Badge>}</div>
                 <span onClick={(e) => e.stopPropagation()}><RowActions permissions={g.permissions} onView={() => setOpen(g._id)} onEdit={() => setForm({ goal: g })} onDelete={() => remove(g)} /></span></div>
               <h3 style={{ fontSize: 15.5, marginBottom: 6 }}>{g.title}</h3>
-              <div className="text-muted" style={{ fontSize: 12.5, marginBottom: 10 }}>{nm(g.ownerId) || '—'} · {fdate(g.startDate)} → {fdate(g.endDate)}</div>
+              <div className="text-muted" style={{ fontSize: 12.5, marginBottom: 10 }}>{[nm(g.ownerId), ...(g.coOwnerIds || []).map(nm)].filter(Boolean).join(', ') || '—'} · {fdate(g.startDate)} → {fdate(g.endDate)}</div>
               <Bar pct={g.progressPercent || 0} />
               <div className="flex-between" style={{ marginTop: 8, fontSize: 12.5 }}><Badge tone={statusTone(g.status)}>{label(g.status)}</Badge><span>{g.progressPercent || 0}%{g.verifiedAt ? ' · verified' : ''}</span></div>
             </div>))}

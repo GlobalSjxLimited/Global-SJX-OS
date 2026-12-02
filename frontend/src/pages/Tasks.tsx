@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SavedViews } from '@/components/ui/SavedViews';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarDays, Columns3, Download, List, Lock, Plus, Search } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
@@ -89,7 +90,11 @@ export function Tasks() {
 
       <Tabs value={tab} onChange={(k) => setParam('tab', k === 'all' ? '' : k)} tabs={[{ key: 'all', label: 'All tasks' }, { key: 'mine', label: 'My tasks' }, { key: 'approvals', label: 'Awaiting my review' }]} />
 
-      <div className="filter-bar" style={{ marginTop: 16 }}>
+      <div style={{ marginTop: 16 }}>
+        <SavedViews page="tasks" current={{ tab: tab === 'all' ? '' : tab, view: view === 'list' ? '' : view, q, quarter, status, severity, projectId }}
+          onApply={(v) => { const n = new URLSearchParams(); if (v.tab) n.set('tab', v.tab); if (v.view) n.set('view', v.view); if (v.q) n.set('q', v.q); if (v.quarter) n.set('quarter', v.quarter); setSp(n, { replace: true }); setQ(v.q || ''); setDebounced(v.q || ''); setQuarter(v.quarter || ''); setStatus(v.status || ''); setSeverity(v.severity || ''); setProjectId(v.projectId || ''); }} />
+      </div>
+      <div className="filter-bar">
         <div className="grow" style={{ position: 'relative' }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--muted-2)' }} />
           <input className="input" style={{ paddingLeft: 34, width: '100%' }} placeholder="Search task titles…" value={q} onChange={(e) => setQ(e.target.value)} />

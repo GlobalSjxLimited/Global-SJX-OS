@@ -18,6 +18,7 @@ const goalSchema = new Schema(
     level: { type: String, enum: ['company', 'department', 'team', 'employee'], required: true, index: true },
     department: { type: String },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    coOwnerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [], index: true },
     createdById: { type: Schema.Types.ObjectId, ref: 'User' },
     parentGoalId: { type: Schema.Types.ObjectId, ref: 'Goal' }, // cascade: employee -> team -> department -> company
     keyResults: [keyResultSchema],

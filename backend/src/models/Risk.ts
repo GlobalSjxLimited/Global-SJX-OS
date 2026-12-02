@@ -17,6 +17,7 @@ const riskSchema = new Schema(
     relatedTaskId: { type: Schema.Types.ObjectId, ref: 'Task', index: true },
     relatedClientId: { type: Schema.Types.ObjectId, ref: 'Client' },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    coOwnerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
     raisedById: { type: Schema.Types.ObjectId, ref: 'User' },
     /** how bad it is if it happens (replaces "likelihood") */
     severity: { type: String, enum: RISK_LEVELS, default: 'medium' },

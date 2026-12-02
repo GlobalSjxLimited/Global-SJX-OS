@@ -164,6 +164,10 @@ export const updateProject = asyncHandler(async (req: Request, res: Response) =>
   let statusNote: { from: string; to: string; why: string } | null = null;
   const d = projectBody.partial().parse(req.body);
   const orgId = req.user!.organizationId;
+  // Co-owners may edit the project, but only role holders hand it to someone else.
+  if (!['super_admin', 'project_manager', 'coo', 'ceo'].includes(req.user!.role) && ((d.projectManagerId && d.projectManagerId !== oid(project.projectManagerId)) || d.coManagerIds)) {
+    throw ApiError.forbidden('Only a project manager, COO or CEO can change who owns the project.');
+  }
   const start = d.startDate ?? project.startDate; const end = d.endDate ?? project.endDate;
   if (start && end && end < start) throw ApiError.badRequest('End date cannot be before the start date');
   await assertUsers(orgId, [d.projectManagerId, ...(d.team || []), ...(d.coManagerIds || [])]);

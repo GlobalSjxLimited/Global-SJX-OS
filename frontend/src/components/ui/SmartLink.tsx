@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Calendar, ExternalLink, FileText, FolderOpen, Globe, Github, Link2, Mail, Presentation, Table, Trash2, Video, Phone, Copy, Check } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
@@ -16,18 +16,38 @@ export function LinkIcon({ url, size = 16 }: { url: string; size?: number }) {
 }
 
 /** One clickable link: icon, title, kind label and where it goes. Always opens in a new tab. */
-export function LinkRow({ name, url, meta, onRemove }: { name: string; url: string; meta?: string; onRemove?: () => void }) {
+interface Preview { ok: boolean; title?: string; description?: string; image?: string; siteName?: string }
+const PREVIEWS = new Map<string, Promise<Preview>>();
+function loadPreview(url: string): Promise<Preview> {
+  if (!PREVIEWS.has(url)) PREVIEWS.set(url, api.get('/links/preview', { params: { url } }).then((r) => r.data.data as Preview).catch(() => ({ ok: false })));
+  return PREVIEWS.get(url)!;
+}
+
+export function LinkRow({ name, url, meta, onRemove, opens, onOpen, preview }: { name: string; url: string; meta?: string; onRemove?: () => void; opens?: number; onOpen?: () => void; preview?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const [pv, setPv] = useState<Preview | null>(null);
   const kind = linkKind(url);
+  // Pages behind a sign-in (Google, Microsoft…) cannot be previewed, so only ordinary web links are asked about.
+  const wantPreview = !!preview && /^https?:\/\//i.test(url) && !kind.label;
+  useEffect(() => { let live = true; if (wantPreview) loadPreview(url).then((p) => { if (live) setPv(p); }); return () => { live = false; }; }, [url, wantPreview]);
   return (
     <div className="doc-row">
       <div className="doc-name">
         <LinkIcon url={url} />
         <div style={{ minWidth: 0 }}>
-          <a href={url} target="_blank" rel="noopener noreferrer nofollow" title={url} style={{ fontWeight: 600, color: 'var(--accent)' }}>{name || defaultLinkName(url)} <ExternalLink size={11} style={{ verticalAlign: '-1px' }} /></a>
+          <a href={url} target="_blank" rel="noopener noreferrer nofollow" title={url} onClick={onOpen} onAuxClick={onOpen} style={{ fontWeight: 600, color: 'var(--accent)' }}>{name || defaultLinkName(url)} <ExternalLink size={11} style={{ verticalAlign: '-1px' }} /></a>
           <div className="text-muted" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {[kind.label, hostOf(url) || url, meta].filter(Boolean).join(' · ')}
+            {[kind.label, hostOf(url) || url, meta, opens ? `opened ${opens} time${opens === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')}
           </div>
+          {pv?.ok && (pv.title || pv.description) && (
+            <div className="link-preview">
+              {pv.image && <img src={pv.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />}
+              <div style={{ minWidth: 0 }}>
+                {pv.title && <div className="lp-title">{pv.title}</div>}
+                {pv.description && <div className="lp-desc">{pv.description}</div>}
+              </div>
+            </div>
+          )}
         </div>
       </div>
       <div className="row-gap" style={{ gap: 4 }}>
@@ -38,13 +58,14 @@ export function LinkRow({ name, url, meta, onRemove }: { name: string; url: stri
   );
 }
 
-export interface LinkItem { _id: string; name: string; url: string; note?: string; uploadedAt?: string; uploadedById?: { name?: string } | string }
+export interface LinkItem { _id: string; name: string; url: string; note?: string; opens?: number; uploadedAt?: string; uploadedById?: { name?: string } | string }
 
 /**
  * Useful links for a task or project — Google Docs, Sheets, Drive, SharePoint, Figma, Jira, any web page.
  * `addUrl` receives { name, url, kind } ; `removeUrl(id)` builds the delete address.
  */
-export function LinksPanel({ items, canAdd, canRemove, addUrl, removeUrl, extra, onChanged, emptyText }: {
+export function LinksPanel({ items, canAdd, canRemove, addUrl, removeUrl, extra, onChanged, emptyText, track }: {
+  track?: { scope: 'task' | 'project'; id: string };
   items: LinkItem[]; canAdd: boolean; canRemove: boolean; addUrl: string; removeUrl: (id: string) => string; extra?: Record<string, unknown>; onChanged: () => void; emptyText?: string;
 }) {
   const { showError, showSuccess } = useToast();
@@ -80,7 +101,7 @@ export function LinksPanel({ items, canAdd, canRemove, addUrl, removeUrl, extra,
     <div>
       {items.length === 0
         ? <p className="text-muted" style={{ fontSize: 13 }}>{emptyText || 'No links yet — add Google Docs, Sheets, Drive folders, SharePoint, Figma or any web page.'}</p>
-        : items.map((l) => <LinkRow key={l._id} name={l.name} url={l.url} meta={[by(l), l.uploadedAt ? fdatetime(l.uploadedAt) : null].filter(Boolean).join(' · ') + (l.note ? ` — ${l.note}` : '')} onRemove={canRemove ? () => remove(l) : undefined} />)}
+        : items.map((l) => <LinkRow key={l._id} name={l.name} url={l.url} meta={[by(l), l.uploadedAt ? fdatetime(l.uploadedAt) : null].filter(Boolean).join(' · ') + (l.note ? ` — ${l.note}` : '')} onRemove={canRemove ? () => remove(l) : undefined} opens={l.opens} preview onOpen={track ? () => { api.post('/links/open', { scope: track.scope, id: track.id, linkId: l._id }).catch(() => undefined); } : undefined} />)}
       {canAdd && (
         <div className="stack" style={{ marginTop: 12 }}>
           {!bulk ? (

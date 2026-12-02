@@ -32,6 +32,7 @@ const body = z.object({
   status: z.enum(['open', 'mitigating', 'closed']).optional(),
   mitigationPlan: z.string().max(20000).optional(),
   ownerId: oidStr,
+  coOwnerIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i)).max(20).optional(),
   relatedProjectId: oidStr,
   relatedMilestoneId: oidStr,
   relatedTaskId: oidStr,
@@ -41,10 +42,11 @@ const body = z.object({
 });
 
 const MANAGERS = new Set(['super_admin', 'ceo', 'coo', 'finance', 'project_manager']);
-const canWrite = (req: any, r: any) => MANAGERS.has(req.user.role) || [r.ownerId, r.raisedById].some((x) => oid(x) === req.user.id);
+const canWrite = (req: any, r: any) => MANAGERS.has(req.user.role) || [r.ownerId, r.raisedById, ...(r.coOwnerIds || [])].some((x) => oid(x) === req.user.id);
 
-async function resolveLinks(orgId: string, d: { relatedProjectId?: string; relatedMilestoneId?: string; relatedTaskId?: string; ownerId?: string }) {
+async function resolveLinks(orgId: string, d: { relatedProjectId?: string; relatedMilestoneId?: string; relatedTaskId?: string; ownerId?: string; coOwnerIds?: string[] }) {
   if (d.ownerId && !(await User.exists({ _id: d.ownerId, organizationId: orgId, isActive: true }))) throw ApiError.badRequest('Risk owner was not found');
+  if (d.coOwnerIds?.length && (await User.countDocuments({ _id: { $in: d.coOwnerIds }, organizationId: orgId, isActive: true })) !== new Set(d.coOwnerIds).size) throw ApiError.badRequest('A co-owner was not found');
   let projectId = d.relatedProjectId;
   if (d.relatedTaskId) {
     const t = await Task.findOne(excludeDeleted({ _id: d.relatedTaskId, organizationId: orgId })).select('projectId milestoneId');
@@ -75,14 +77,14 @@ router.get('/', asyncHandler(async (req, res) => {
   const limit = Math.min(Math.max(parseInt(q.limit, 10) || 20, 1), 100);
   const filter = excludeDeleted({ $and: and });
   const [items, total] = await Promise.all([
-    Risk.find(filter).populate('ownerId', 'name').populate('relatedProjectId', 'name').populate('relatedTaskId', 'title').sort(q.sort || '-blocking -createdAt').skip((page - 1) * limit).limit(limit),
+    Risk.find(filter).populate('ownerId coOwnerIds', 'name').populate('relatedProjectId', 'name').populate('relatedTaskId', 'title').sort(q.sort || '-blocking -createdAt').skip((page - 1) * limit).limit(limit),
     Risk.countDocuments(filter),
   ]);
   res.json({ success: true, data: items.map((r) => ({ ...r.toObject(), permissions: { edit: canWrite(req, r), delete: canWrite(req, r), view: true } })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  const r = await Risk.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId })).populate('ownerId', 'name').populate('raisedById', 'name').populate('relatedProjectId', 'name').populate('relatedTaskId', 'title');
+  const r = await Risk.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId })).populate('ownerId coOwnerIds', 'name').populate('raisedById', 'name').populate('relatedProjectId', 'name').populate('relatedTaskId', 'title');
   if (!r) throw ApiError.notFound('Risk not found');
   res.json({ success: true, data: { ...r.toObject(), permissions: { edit: canWrite(req, r), delete: canWrite(req, r), view: true } } });
 }));

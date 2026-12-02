@@ -30,6 +30,7 @@ const body = z.object({
   level: z.enum(['company', 'department', 'team', 'employee']),
   department: z.string().max(100).optional(),
   ownerId: oidStr,
+  coOwnerIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i)).max(20).optional(),
   parentGoalId: oidStr,
   quarter: z.preprocess(blank, z.string().max(20).optional()),
   startDate: dateIn,
@@ -43,7 +44,7 @@ const body = z.object({
 const OWNER_ONLY = ['progressPercent', 'status', 'completionNote'] as const;
 
 const actor = (req: any) => ({ id: req.user.id, role: req.user.role, organizationId: req.user.organizationId });
-const isOwner = (req: any, g: any) => oid(g.ownerId) === req.user.id;
+const isOwner = (req: any, g: any) => oid(g.ownerId) === req.user.id || (g.coOwnerIds || []).some((x: any) => oid(x) === req.user.id);
 const perms = (req: any, g: any) => ({ view: true, updateProgress: isOwner(req, g), edit: isOwner(req, g) || oid(g.createdById) === req.user.id || isLeader(actor(req)), delete: oid(g.createdById) === req.user.id || isOwner(req, g) || isLeader(actor(req)), verify: !isOwner(req, g) && (oid(g.createdById) === req.user.id || isLeader(actor(req))) });
 
 const krProgress = (krs: any[]) => (krs.length ? Math.round((krs.reduce((s, k) => s + (k.targetValue > 0 ? Math.min(k.currentValue / k.targetValue, 1) : 0), 0) / krs.length) * 100) : undefined);
@@ -59,7 +60,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const q = req.query as Record<string, string>;
   const and: Record<string, unknown>[] = [{ organizationId: req.user!.organizationId }];
   for (const k of ['level', 'status', 'ownerId', 'department'] as const) if (q[k]) and.push({ [k]: q[k] });
-  if (q.scope === 'mine') and.push({ ownerId: req.user!.id });
+  if (q.scope === 'mine') and.push({ $or: [{ ownerId: req.user!.id }, { coOwnerIds: req.user!.id }] });
   if (q.quarter) {
     const nq = normaliseQuarter(q.quarter);
     if (nq) and.push({ quarter: nq });
@@ -69,14 +70,14 @@ router.get('/', asyncHandler(async (req, res) => {
   const limit = Math.min(Math.max(parseInt(q.limit, 10) || 20, 1), 100);
   const filter = excludeDeleted({ $and: and });
   const [items, total] = await Promise.all([
-    Goal.find(filter).select('-progressLog').populate('ownerId', 'name').sort('-quarter -createdAt').skip((page - 1) * limit).limit(limit),
+    Goal.find(filter).select('-progressLog').populate('ownerId coOwnerIds', 'name').sort('-quarter -createdAt').skip((page - 1) * limit).limit(limit),
     Goal.countDocuments(filter),
   ]);
   res.json({ success: true, data: items.map((g) => ({ ...g.toObject(), permissions: perms(req, g) })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  const g = await Goal.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId })).populate('ownerId', 'name').populate('verifiedById', 'name').populate('parentGoalId', 'title').populate('progressLog.byId', 'name');
+  const g = await Goal.findOne(excludeDeleted({ _id: req.params.id, organizationId: req.user!.organizationId })).populate('ownerId coOwnerIds', 'name').populate('verifiedById', 'name').populate('parentGoalId', 'title').populate('progressLog.byId', 'name');
   if (!g) throw ApiError.notFound('Goal not found');
   res.json({ success: true, data: { ...g.toObject(), permissions: perms(req, g) } });
 }));
@@ -86,18 +87,20 @@ router.post('/', asyncHandler(async (req, res) => {
   const orgId = req.user!.organizationId;
   const ownerId = d.ownerId || req.user!.id;
   if (!(await User.exists({ _id: ownerId, organizationId: orgId, isActive: true }))) throw ApiError.badRequest('Goal owner was not found');
+  const coOwnerIds = Array.from(new Set(d.coOwnerIds || [])).filter((x) => x !== ownerId);
+  if (coOwnerIds.length && (await User.countDocuments({ _id: { $in: coOwnerIds }, organizationId: orgId, isActive: true })) !== coOwnerIds.length) throw ApiError.badRequest('A co-owner was not found');
   const dates = fillQuarter({ ...d, quarter: d.quarter || quarterOf() });
   if (dates.startDate && dates.endDate && dates.endDate < dates.startDate) throw ApiError.badRequest('End date cannot be before the start date');
   // Only the owner ever moves progress. Someone setting a goal for another person defines it; the owner reports on it.
   const goal = await Goal.create({
-    organizationId: orgId, createdById: req.user!.id, ownerId,
+    organizationId: orgId, createdById: req.user!.id, ownerId, coOwnerIds,
     title: d.title, description: d.description, level: d.level, department: d.department, parentGoalId: d.parentGoalId,
     ...dates,
-    keyResults: (d.keyResults || []).map((k) => ({ description: k.description, targetValue: k.targetValue, unit: k.unit, currentValue: ownerId === req.user!.id ? k.currentValue ?? 0 : 0 })),
+    keyResults: (d.keyResults || []).map((k) => ({ description: k.description, targetValue: k.targetValue, unit: k.unit, currentValue: [ownerId, ...coOwnerIds].includes(req.user!.id) ? k.currentValue ?? 0 : 0 })),
     status: 'not_started', progressPercent: 0,
   });
   await audit(req, 'goal.created', 'Goal', String(goal._id), { module: 'goals', summary: `Created goal "${goal.title}"`, meta: { ownerId } });
-  if (ownerId !== req.user!.id) await notifyWork({ organizationId: orgId, userIds: [ownerId], title: `New goal for you: ${goal.title}`, summary: `${req.user!.name} set the goal "${goal.title}" for you (${goal.quarter}). Only you can update its progress.`, rows: [['Goal title', goal.title], ['Quarter', goal.quarter], ['Level', goal.level]], link: '/goals', type: 'goal', cta: 'Open goals' });
+  if ([ownerId, ...coOwnerIds].some((x) => x !== req.user!.id)) await notifyWork({ organizationId: orgId, userIds: [ownerId, ...coOwnerIds].filter((x) => x !== req.user!.id), title: `New goal for you: ${goal.title}`, summary: `${req.user!.name} set the goal "${goal.title}" for you (${goal.quarter}). Only you can update its progress.`, rows: [['Goal title', goal.title], ['Quarter', goal.quarter], ['Level', goal.level]], link: '/goals', type: 'goal', cta: 'Open goals' });
   res.status(201).json({ success: true, data: goal });
 }));
 
@@ -119,6 +122,10 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   if (g.status === 'completed' && d.status && d.status !== 'completed') throw ApiError.badRequest('A completed goal is locked');
 
   const dates = d.quarter !== undefined || d.startDate || d.endDate ? fillQuarter({ quarter: d.quarter ?? g.quarter ?? undefined, startDate: d.startDate, endDate: d.endDate }) : {};
+  if (d.coOwnerIds) {
+    d.coOwnerIds = Array.from(new Set(d.coOwnerIds)).filter((x) => x !== (d.ownerId || oid(g.ownerId)));
+    if (d.coOwnerIds.length && (await User.countDocuments({ _id: { $in: d.coOwnerIds }, organizationId: req.user!.organizationId, isActive: true })) !== d.coOwnerIds.length) throw ApiError.badRequest('A co-owner was not found');
+  }
   const { keyResults, ...rest } = d as any;
   for (const [k, v] of Object.entries({ ...rest, ...dates })) if (v !== undefined) (g as any)[k] = v;
   const startCheck = g.startDate; const endCheck = g.endDate;
